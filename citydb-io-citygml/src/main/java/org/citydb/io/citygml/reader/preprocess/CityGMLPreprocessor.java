@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.reader.preprocess;
@@ -25,19 +9,23 @@ import org.citydb.core.concurrent.CountLatch;
 import org.citydb.core.concurrent.ExecutorHelper;
 import org.citydb.core.file.InputFile;
 import org.citydb.io.citygml.reader.CityGMLReaderFactory;
+import org.citydb.io.citygml.reader.options.LodOptions;
 import org.citydb.io.reader.ReadException;
+import org.citydb.io.reader.options.ImplicitGeometryScope;
 import org.citygml4j.core.model.appearance.Appearance;
 import org.citygml4j.core.model.cityobjectgroup.CityObjectGroup;
 import org.citygml4j.core.model.core.AbstractFeature;
 import org.citygml4j.core.model.core.ImplicitGeometry;
 import org.citygml4j.core.util.reference.DefaultReferenceResolver;
-import org.citygml4j.core.visitor.ObjectWalker;
+import org.citygml4j.xml.module.citygml.CityGMLModules;
 import org.citygml4j.xml.reader.CityGMLChunk;
 import org.citygml4j.xml.reader.CityGMLInputFactory;
 import org.citygml4j.xml.reader.CityGMLReader;
+import org.xmlobjects.copy.Copier;
+import org.xmlobjects.copy.CopierBuilder;
 import org.xmlobjects.gml.util.reference.ReferenceResolver;
-import org.xmlobjects.util.copy.CopyBuilder;
 
+import javax.xml.namespace.QName;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -54,18 +42,19 @@ public class CityGMLPreprocessor {
     private final ConcurrentLinkedQueue<CityObjectGroup> cityObjectGroups = new ConcurrentLinkedQueue<>();
     private final ReferenceResolver referenceResolver = DefaultReferenceResolver.newInstance();
 
+    private LodFilter lodFilter;
     private boolean resolveCrossLodReferences = true;
     private int numberOfThreads;
     private Throwable exception;
     private volatile boolean shouldRun = true;
 
     public CityGMLPreprocessor() {
-        CopyBuilder copyBuilder = new CopyBuilder();
-        appearanceConverter = new GlobalAppearanceConverter(copyBuilder);
-        implicitGeometryResolver = new ImplicitGeometryResolver(copyBuilder);
-        globalReferenceResolver = new GeometryReferenceResolver(copyBuilder);
-        propertiesProcessor = new DeprecatedPropertiesProcessor(copyBuilder);
-        crossLodResolver = new CrossLodReferenceResolver(copyBuilder)
+        Copier copier = CopierBuilder.newCopier();
+        appearanceConverter = new GlobalAppearanceConverter(copier);
+        implicitGeometryResolver = new ImplicitGeometryResolver();
+        globalReferenceResolver = new GeometryReferenceResolver();
+        propertiesProcessor = new DeprecatedPropertiesProcessor(copier);
+        crossLodResolver = new CrossLodReferenceResolver()
                 .setMode(CrossLodReferenceResolver.Mode.REMOVE_LOD4_REFERENCES);
     }
 
@@ -91,9 +80,14 @@ public class CityGMLPreprocessor {
 
     public CityGMLPreprocessor resolveCrossLodReferences(boolean resolveCrossLodReferences) {
         this.resolveCrossLodReferences = resolveCrossLodReferences;
-        crossLodResolver.setMode(resolveCrossLodReferences ?
-                CrossLodReferenceResolver.Mode.RESOLVE :
-                CrossLodReferenceResolver.Mode.REMOVE_LOD4_REFERENCES);
+        crossLodResolver.setMode(resolveCrossLodReferences
+                ? CrossLodReferenceResolver.Mode.RESOLVE
+                : CrossLodReferenceResolver.Mode.REMOVE_LOD4_REFERENCES);
+        return this;
+    }
+
+    public CityGMLPreprocessor setLodOptions(LodOptions lodOptions) {
+        lodFilter = LodFilter.of(lodOptions);
         return this;
     }
 
@@ -102,9 +96,24 @@ public class CityGMLPreprocessor {
         return this;
     }
 
+    public CityGMLPreprocessor setImplicitGeometryScope(ImplicitGeometryScope scope) {
+        implicitGeometryResolver.withScope(scope);
+        return this;
+    }
+
     public CityGMLPreprocessor setNumberOfThreads(int numberOfThreads) {
         this.numberOfThreads = numberOfThreads;
         return this;
+    }
+
+    public CityGMLPreprocessor retainState(boolean retainState) {
+        implicitGeometryResolver.retainState(retainState);
+        appearanceConverter.removeTargets(!retainState);
+        return this;
+    }
+
+    public ImplicitGeometryResolver getImplicitGeometryResolver() {
+        return implicitGeometryResolver;
     }
 
     public Collection<CityObjectGroup> getCityObjectGroups() {
@@ -113,20 +122,25 @@ public class CityGMLPreprocessor {
 
     public void processGlobalObjects(InputFile file, CityGMLReaderFactory factory) throws ReadException {
         CityGMLInputFactory inputFactory = factory.createInputFactory();
-        ExecutorService service = ExecutorHelper.newFixedAndBlockingThreadPool(numberOfThreads > 0 ?
-                numberOfThreads :
-                Math.max(2, Runtime.getRuntime().availableProcessors()));
+        ExecutorService service = ExecutorHelper.newFixedAndBlockingThreadPool(numberOfThreads > 0
+                ? numberOfThreads
+                : Math.max(2, Runtime.getRuntime().availableProcessors()));
         CountLatch countLatch = new CountLatch();
 
         try {
             try (CityGMLReader reader = factory.createReader(file, inputFactory)) {
                 List<Appearance> appearances = Collections.synchronizedList(new ArrayList<>());
-                ImplicitGeometryCollector collector = new ImplicitGeometryCollector();
                 int featureId = 0;
 
                 while (shouldRun && reader.hasNext()) {
                     CityGMLChunk chunk = reader.nextChunk();
-                    chunk.getLocalProperties().set("featureId", featureId++);
+
+                    QName name = chunk.getFirstElement();
+                    if ((!"Appearance".equals(name.getLocalPart())
+                            && !"CityObjectGroup".equals(name.getLocalPart()))
+                            || !CityGMLModules.isCityGMLNamespace(name.getNamespaceURI())) {
+                        chunk.getLocalProperties().set("featureId", featureId++);
+                    }
 
                     countLatch.increment();
                     service.execute(() -> {
@@ -137,7 +151,7 @@ public class CityGMLPreprocessor {
                             } else if (feature instanceof CityObjectGroup group) {
                                 cityObjectGroups.add(group);
                             } else {
-                                feature.accept(collector);
+                                implicitGeometryResolver.collectImplicitGeometries(feature);
                                 globalReferenceResolver.processGeometryReferences(feature,
                                         (int) chunk.getLocalProperties().get("featureId"));
                             }
@@ -157,7 +171,11 @@ public class CityGMLPreprocessor {
                 }
 
                 if (shouldRun && !cityObjectGroups.isEmpty()) {
-                    propertiesProcessor.withCityObjectGroups(cityObjectGroups);
+                    CityObjectGroupRemover groupRemover = new CityObjectGroupRemover(cityObjectGroups);
+                    propertiesProcessor.withCityObjectGroupRemover(groupRemover);
+                    if (lodFilter != null) {
+                        lodFilter.withCityObjectGroupRemover(groupRemover);
+                    }
                 }
             }
 
@@ -166,7 +184,7 @@ public class CityGMLPreprocessor {
                     countLatch.increment();
                     service.execute(() -> {
                         try {
-                            appearanceConverter.convertGlobalAppearance(implicitGeometry);
+                            appearanceConverter.convertAndRemoveGlobalAppearance(implicitGeometry);
                             referenceResolver.resolveReferences(implicitGeometry);
                         } finally {
                             countLatch.decrement();
@@ -211,37 +229,32 @@ public class CityGMLPreprocessor {
     }
 
     public boolean process(AbstractFeature feature, int featureId) {
-        if (!shouldRun
-                || feature instanceof Appearance
-                || feature instanceof CityObjectGroup) {
+        if (!shouldRun) {
             return false;
         }
 
+        implicitGeometryResolver.removeTemplateGeometries(feature);
         appearanceConverter.convertGlobalAppearance(feature);
         referenceResolver.resolveReferences(feature);
-        implicitGeometryResolver.resolveImplicitGeometries(feature);
         globalReferenceResolver.resolveGeometryReferences(feature, featureId);
         if (resolveCrossLodReferences || !propertiesProcessor.isUseLod4AsLod3()) {
             crossLodResolver.resolveCrossLodReferences(feature);
         }
 
-        return propertiesProcessor.process(feature);
+        return propertiesProcessor.process(feature)
+                && (lodFilter == null || lodFilter.filter(feature));
     }
 
     public void postprocess() {
         if (shouldRun) {
             propertiesProcessor.postprocess();
+            if (lodFilter != null) {
+                lodFilter.postprocess();
+            }
         }
     }
 
     public void cancel() {
         shouldRun = false;
-    }
-
-    private class ImplicitGeometryCollector extends ObjectWalker {
-        @Override
-        public void visit(ImplicitGeometry implicitGeometry) {
-            implicitGeometryResolver.addImplicitGeometry(implicitGeometry);
-        }
     }
 }

@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.address;
@@ -24,10 +8,11 @@ package org.citydb.model.address;
 import org.citydb.model.common.*;
 import org.citydb.model.geometry.MultiPoint;
 import org.citydb.model.property.ArrayValue;
+import org.citydb.model.util.CopySession;
 
 import java.util.Optional;
 
-public class Address extends Child implements Identifiable, Visitable, Describable<AddressDescriptor> {
+public final class Address extends Child implements Identifiable, Visitable, Describable<AddressDescriptor> {
     private String objectId;
     private String identifier;
     private String identifierCodeSpace;
@@ -192,6 +177,31 @@ public class Address extends Child implements Identifiable, Visitable, Describab
     public Address setDescriptor(AddressDescriptor descriptor) {
         this.descriptor = descriptor;
         return this;
+    }
+
+    @Override
+    protected Address createClone(CopySession session) {
+        return new Address();
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        Address address = (Address) clone;
+        address.objectId = objectId;
+        address.identifier = identifier;
+        address.identifierCodeSpace = identifierCodeSpace;
+        address.street = street;
+        address.houseNumber = houseNumber;
+        address.poBox = poBox;
+        address.zipCode = zipCode;
+        address.city = city;
+        address.state = state;
+        address.country = country;
+        address.freeText = freeText != null ? freeText.copy() : null;
+        address.multiPoint = address.asChild(copy(multiPoint, session));
+        address.genericContent = genericContent;
+        address.genericContentMimeType = genericContentMimeType;
+        address.descriptor = descriptor != null ? descriptor.copy() : null;
     }
 
     @Override

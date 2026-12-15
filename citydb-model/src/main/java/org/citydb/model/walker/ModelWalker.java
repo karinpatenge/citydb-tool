@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.walker;
@@ -251,7 +235,7 @@ public class ModelWalker implements Visitor {
         }
     }
 
-    public void visit(InlineOrByReferenceProperty<?> property) {
+    public void visit(InlineOrByReferenceProperty<?, ?> property) {
         if (property instanceof Property<?> object) {
             visit(object);
         }
@@ -266,11 +250,11 @@ public class ModelWalker implements Visitor {
     }
 
     public void visit(AddressProperty property) {
-        visit((InlineOrByReferenceProperty<?>) property);
+        visit((InlineOrByReferenceProperty<?, ?>) property);
     }
 
     public void visit(FeatureProperty property) {
-        visit((InlineOrByReferenceProperty<?>) property);
+        visit((InlineOrByReferenceProperty<?, ?>) property);
     }
 
     public void visit(GeometryProperty property) {
@@ -278,14 +262,27 @@ public class ModelWalker implements Visitor {
     }
 
     public void visit(SurfaceDataProperty property) {
-        visit((InlineOrByReferenceProperty<?>) property);
+        visit((InlineOrByReferenceProperty<?, ?>) property);
     }
 
     public void visit(ImplicitGeometryProperty property) {
-        visit((InlineOrByReferenceProperty<?>) property);
+        visit((InlineOrByReferenceProperty<?, ?>) property);
 
         if (shouldWalk) {
             property.getReferencePoint().ifPresent(referencePoint -> referencePoint.accept(this));
+        }
+    }
+
+    public void walk(Property<?> property) {
+        switch (property) {
+            case FeatureProperty featureProperty -> visit(featureProperty);
+            case GeometryProperty geometryProperty -> visit(geometryProperty);
+            case ImplicitGeometryProperty implicitGeometryProperty -> visit(implicitGeometryProperty);
+            case AppearanceProperty appearanceProperty -> visit(appearanceProperty);
+            case AddressProperty addressProperty -> visit(addressProperty);
+            case Attribute attribute -> visit(attribute);
+            case null -> {
+            }
         }
     }
 
@@ -300,16 +297,14 @@ public class ModelWalker implements Visitor {
 
         if (attribute.hasProperties()) {
             for (Property<?> child : attribute.getProperties().getAll()) {
-                if (child instanceof FeatureProperty property) {
-                    visit(property);
-                } else if (child instanceof GeometryProperty property) {
-                    visit(property);
-                } else if (child instanceof AppearanceProperty property) {
-                    visit(property);
-                } else if (child instanceof ImplicitGeometryProperty property) {
-                    visit(property);
-                } else if (child instanceof Attribute childAttribute) {
-                    visit(childAttribute);
+                switch (child) {
+                    case FeatureProperty property -> visit(property);
+                    case GeometryProperty property -> visit(property);
+                    case AppearanceProperty property -> visit(property);
+                    case ImplicitGeometryProperty property -> visit(property);
+                    case Attribute childAttribute -> visit(childAttribute);
+                    case null, default -> {
+                    }
                 }
             }
         }

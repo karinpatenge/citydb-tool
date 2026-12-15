@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.property;
@@ -65,16 +49,14 @@ public class ArrayValue implements Serializable {
     public static ArrayValue ofList(List<?> values) {
         ArrayValue arrayValue = newInstance();
         for (Object value : values) {
-            if (value instanceof Boolean bool) {
-                arrayValue.add(Value.of(bool));
-            } else if (value instanceof Integer intValue) {
-                arrayValue.add(Value.of(intValue));
-            } else if (value instanceof Long longValue) {
-                arrayValue.add(Value.of(longValue));
-            } else if (value instanceof Double doubleValue) {
-                arrayValue.add(Value.of(doubleValue));
-            } else if (value != null) {
-                arrayValue.add(Value.of(value.toString()));
+            switch (value) {
+                case Boolean bool -> arrayValue.add(Value.of(bool));
+                case Integer intValue -> arrayValue.add(Value.of(intValue));
+                case Long longValue -> arrayValue.add(Value.of(longValue));
+                case Double doubleValue -> arrayValue.add(Value.of(doubleValue));
+                case null -> {
+                }
+                default -> arrayValue.add(Value.of(value.toString()));
             }
         }
 
@@ -101,5 +83,9 @@ public class ArrayValue implements Serializable {
     public ArrayValue addAll(Collection<Value> values) {
         this.values.addAll(values);
         return this;
+    }
+
+    public ArrayValue copy() {
+        return ArrayValue.of(new ArrayList<>(values));
     }
 }

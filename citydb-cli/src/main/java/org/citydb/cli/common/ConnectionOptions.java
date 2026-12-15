@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.common;
@@ -32,12 +16,16 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 public class ConnectionOptions implements Option {
+    @CommandLine.Option(names = "--db-type", paramLabel = "<type>",
+            description = "Database system of the 3DCityDB (default: PostgreSQL).")
+    private String databaseType;
+
     @CommandLine.Option(names = {"-H", "--db-host"},
             description = "Name of the host on which the 3DCityDB is running.")
     private String host;
 
     @CommandLine.Option(names = {"-P", "--db-port"},
-            description = "Port of the 3DCityDB server (default: 5432).")
+            description = "Port of the 3DCityDB server (database default).")
     private Integer port;
 
     @CommandLine.Option(names = {"-d", "--db-name"},
@@ -59,6 +47,10 @@ public class ConnectionOptions implements Option {
     @CommandLine.Option(names = "--db-property", split = ",", paramLabel = "<property=value>",
             description = "Database-specific connection properties.")
     private Map<String, String> properties;
+
+    public String getDatabaseType() {
+        return databaseType;
+    }
 
     public String getHost() {
         return host;
@@ -90,15 +82,17 @@ public class ConnectionOptions implements Option {
 
     public ConnectionDetails toConnectionDetails() {
         return new ConnectionDetails()
+                .setDatabaseType(databaseType)
                 .setHost(host)
                 .setPort(port)
                 .setDatabase(database)
                 .setSchema(schema)
                 .setUser(user)
                 .setPassword(password)
-                .setProperties(properties != null ? properties.entrySet().stream()
-                        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)) :
-                        null);
+                .setProperties(properties != null
+                        ? properties.entrySet().stream()
+                        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue))
+                        : null);
     }
 
     @Override

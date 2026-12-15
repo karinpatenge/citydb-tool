@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter.appearance;
@@ -37,9 +21,9 @@ public class SurfaceDataMappingExporter extends DatabaseExporter {
     protected void doExport(SurfaceData<?> surfaceData, ResultSet rs) throws SQLException {
         long geometryDataId = rs.getLong("geometry_data_id");
         helper.getSurfaceDataMapper()
-                .buildMaterialMapping(getJSONObject(rs.getString("material_mapping")), geometryDataId, surfaceData)
-                .buildTextureMapping(getJSONObject(rs.getString("texture_mapping")), geometryDataId, surfaceData)
-                .buildWorldToTextureMapping(getJSONObject(rs.getString("world_to_texture_mapping")), geometryDataId, surfaceData)
-                .buildGeoreferencedTextureMapping(getJSONObject(rs.getString("georeferenced_texture_mapping")), geometryDataId, surfaceData);
+                .buildMaterialMapping(getJsonObject(rs.getString("material_mapping")), geometryDataId, surfaceData)
+                .buildTextureMapping(getJsonObject(rs.getString("texture_mapping")), geometryDataId, surfaceData)
+                .buildWorldToTextureMapping(getJsonObject(rs.getString("world_to_texture_mapping")), geometryDataId, surfaceData)
+                .buildGeoreferencedTextureMapping(getJsonObject(rs.getString("georeferenced_texture_mapping")), geometryDataId, surfaceData);
     }
 }

@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.geometry;
@@ -24,6 +8,7 @@ package org.citydb.model.geometry;
 import org.citydb.model.common.*;
 import org.citydb.model.property.AppearanceProperty;
 import org.citydb.model.util.AffineTransformer;
+import org.citydb.model.util.CopySession;
 import org.citydb.model.util.IdCreator;
 import org.citydb.model.util.matrix.Matrix;
 
@@ -31,28 +16,33 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
-public class ImplicitGeometry extends Child implements Referencable, Visitable {
+public final class ImplicitGeometry extends Child implements Referencable, Visitable {
     private Geometry<?> geometry;
     private ExternalFile libraryObject;
     private String objectId;
     private PropertyMap<AppearanceProperty> appearances;
 
+    private ImplicitGeometry() {
+    }
+
     private ImplicitGeometry(Geometry<?> geometry) {
         Objects.requireNonNull(geometry, "The geometry must not be null.");
-        setGeometry(geometry);
+        this.geometry = asChild(geometry);
+        objectId = geometry.getObjectId().orElse(null);
     }
 
     private ImplicitGeometry(ExternalFile libraryObject) {
         Objects.requireNonNull(libraryObject, "The library object must not be null.");
-        setLibraryObject(libraryObject);
+        this.libraryObject = libraryObject;
+        objectId = libraryObject.getObjectId().orElse(null);
     }
 
     public static ImplicitGeometry of(Geometry<?> geometry) {
         return new ImplicitGeometry(geometry);
     }
 
-    public static ImplicitGeometry of(ExternalFile libraryObjectFile) {
-        return new ImplicitGeometry(libraryObjectFile);
+    public static ImplicitGeometry of(ExternalFile libraryObject) {
+        return new ImplicitGeometry(libraryObject);
     }
 
     public Optional<Geometry<?>> getGeometry() {
@@ -62,7 +52,6 @@ public class ImplicitGeometry extends Child implements Referencable, Visitable {
     public ImplicitGeometry setGeometry(Geometry<?> geometry) {
         if (geometry != null) {
             this.geometry = asChild(geometry);
-            objectId = geometry.getObjectId().orElse(null);
             libraryObject = null;
         }
 
@@ -76,7 +65,6 @@ public class ImplicitGeometry extends Child implements Referencable, Visitable {
     public ImplicitGeometry setLibraryObject(ExternalFile libraryObject) {
         if (libraryObject != null) {
             this.libraryObject = libraryObject;
-            objectId = libraryObject.getObjectId().orElse(null);
             geometry = null;
         }
 
@@ -128,7 +116,7 @@ public class ImplicitGeometry extends Child implements Referencable, Visitable {
 
     public ImplicitGeometry addAppearance(AppearanceProperty appearance) {
         if (appearance != null) {
-            getAppearances().put(appearance);
+            getAppearances().add(appearance);
         }
 
         return this;
@@ -156,6 +144,20 @@ public class ImplicitGeometry extends Child implements Referencable, Visitable {
         } else {
             return null;
         }
+    }
+
+    @Override
+    protected ImplicitGeometry createClone(CopySession session) {
+        return new ImplicitGeometry();
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        ImplicitGeometry implicitGeometry = (ImplicitGeometry) clone;
+        implicitGeometry.geometry = implicitGeometry.asChild(copy(geometry, session));
+        implicitGeometry.libraryObject = libraryObject != null ? libraryObject.copy() : null;
+        implicitGeometry.objectId = objectId;
+        implicitGeometry.appearances = copy(appearances, implicitGeometry, session);
     }
 
     @Override

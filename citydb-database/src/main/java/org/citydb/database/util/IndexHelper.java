@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.util;
@@ -25,15 +9,13 @@ import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.schema.Index;
 
 import java.sql.Connection;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-public class IndexHelper {
+public abstract class IndexHelper {
     public static final Set<Index> DEFAULT_INDEXES = new LinkedHashSet<>(List.of(
             Index.APPEARANCE_THEME,
             Index.FEATURE_IDENTIFIER,
@@ -73,16 +55,17 @@ public class IndexHelper {
         OFF
     }
 
-    private final DatabaseAdapter adapter;
-    private Statement stmt;
+    protected final DatabaseAdapter adapter;
 
-    private IndexHelper(DatabaseAdapter adapter) {
+    protected IndexHelper(DatabaseAdapter adapter) {
         this.adapter = adapter;
     }
 
-    public static IndexHelper newInstance(DatabaseAdapter adapter) {
-        return new IndexHelper(adapter);
-    }
+    protected abstract void createIndex(Index index, boolean ignoreNulls, Connection connection) throws SQLException;
+
+    protected abstract void dropIndex(Index index, Connection connection) throws SQLException;
+
+    protected abstract boolean indexExists(Index index, Connection connection) throws SQLException;
 
     public IndexHelper create(Index index) throws SQLException {
         return create(index, false);
@@ -100,9 +83,7 @@ public class IndexHelper {
 
     public IndexHelper create(Index index, boolean ignoreNulls, Connection connection) throws SQLException {
         if (!exists(index, connection)) {
-            try (Statement stmt = createStatement(connection)) {
-                stmt.executeUpdate(adapter.getSchemaAdapter().getCreateIndex(index, ignoreNulls));
-            }
+            createIndex(index, ignoreNulls, connection);
         }
 
         return this;
@@ -116,9 +97,7 @@ public class IndexHelper {
 
     public IndexHelper drop(Index index, Connection connection) throws SQLException {
         if (exists(index, connection)) {
-            try (Statement stmt = createStatement(connection)) {
-                stmt.executeUpdate(adapter.getSchemaAdapter().getDropIndex(index));
-            }
+            dropIndex(index, connection);
         }
 
         return this;
@@ -131,10 +110,7 @@ public class IndexHelper {
     }
 
     public boolean exists(Index index, Connection connection) throws SQLException {
-        try (Statement stmt = createStatement(connection);
-             ResultSet rs = stmt.executeQuery(adapter.getSchemaAdapter().getIndexExists(index))) {
-            return rs.next() && rs.getBoolean(1);
-        }
+        return indexExists(index, connection);
     }
 
     public Status existAll(Collection<Index> indexes) throws SQLException {
@@ -155,19 +131,5 @@ public class IndexHelper {
         }
 
         return result != null ? result : Status.OFF;
-    }
-
-    private Statement createStatement(Connection connection) throws SQLException {
-        return stmt = connection.createStatement();
-    }
-
-    public void cancel() {
-        if (stmt != null) {
-            try {
-                stmt.cancel();
-            } catch (SQLException e) {
-                //
-            }
-        }
     }
 }

@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.reader.preprocess;
@@ -25,29 +9,30 @@ import org.citydb.io.citygml.reader.util.FeatureHelper;
 import org.citygml4j.core.model.appearance.*;
 import org.citygml4j.core.model.core.AbstractAppearanceProperty;
 import org.citygml4j.core.model.core.AbstractCityObject;
-import org.citygml4j.core.model.core.AbstractFeature;
 import org.citygml4j.core.model.core.ImplicitGeometry;
 import org.citygml4j.core.model.deprecated.appearance.DeprecatedPropertiesOfParameterizedTexture;
 import org.citygml4j.core.model.deprecated.appearance.TextureAssociationReference;
 import org.citygml4j.core.util.reference.DefaultReferenceResolver;
 import org.citygml4j.core.visitor.ObjectWalker;
 import org.citygml4j.core.visitor.VisitableObject;
+import org.xmlobjects.copy.Copier;
+import org.xmlobjects.copy.CopySession;
 import org.xmlobjects.gml.model.base.AbstractGML;
 import org.xmlobjects.gml.model.base.AbstractInlineOrByReferenceProperty;
 import org.xmlobjects.gml.model.geometry.AbstractGeometry;
 import org.xmlobjects.gml.model.geometry.GeometryProperty;
 import org.xmlobjects.model.Child;
-import org.xmlobjects.util.copy.CopyBuilder;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class GlobalAppearanceConverter {
-    private final CopyBuilder copyBuilder;
+    private final Copier copier;
     private final Map<String, List<AbstractSurfaceData>> targets = new ConcurrentHashMap<>();
-    private final String ID = "id";
+    private final Map<String, Map<String, TextureAssociationProperty>> textureAssociations = new ConcurrentHashMap<>();
 
     private Mode mode = Mode.TOPLEVEL;
+    private boolean removeTargets;
 
     public enum Mode {
         TOPLEVEL,
@@ -59,12 +44,17 @@ public class GlobalAppearanceConverter {
         }
     }
 
-    GlobalAppearanceConverter(CopyBuilder copyBuilder) {
-        this.copyBuilder = copyBuilder;
+    GlobalAppearanceConverter(Copier copier) {
+        this.copier = copier;
     }
 
     GlobalAppearanceConverter setMode(Mode mode) {
         this.mode = mode;
+        return this;
+    }
+
+    GlobalAppearanceConverter removeTargets(boolean removeTargets) {
+        this.removeTargets = removeTargets;
         return this;
     }
 
@@ -75,18 +65,12 @@ public class GlobalAppearanceConverter {
     void preprocess(List<Appearance> appearances) {
         if (!appearances.isEmpty()) {
             ObjectWalker preprocessor = new ObjectWalker() {
-                private int id;
-
-                @Override
-                public void visit(AbstractFeature feature) {
-                    feature.getLocalProperties().set(ID, id++);
-                }
 
                 @Override
                 public void visit(AbstractInlineOrByReferenceProperty<?> property) {
                     if (property.isSetReferencedObject()) {
                         Child child = property.getObject();
-                        property.setInlineObjectIfValid(copyBuilder.shallowCopy(child));
+                        property.setInlineObjectIfValid(copier.shallowCopy(child));
                         property.setHref(null);
                     }
 
@@ -101,7 +85,7 @@ public class GlobalAppearanceConverter {
                         while (iterator.hasNext()) {
                             TextureAssociationReference reference = iterator.next();
                             if (reference.isSetReferencedObject()) {
-                                TextureAssociation copy = copyBuilder.shallowCopy(reference.getReferencedObject());
+                                TextureAssociation copy = copier.shallowCopy(reference.getReferencedObject());
                                 texture.getTextureParameterizations().add(new TextureAssociationProperty(copy));
                                 iterator.remove();
                             } else if (reference.getURI() != null) {
@@ -112,76 +96,95 @@ public class GlobalAppearanceConverter {
                         }
                     }
 
+                    String textureId = FeatureHelper.getOrCreateId(texture);
                     for (TextureAssociationProperty property : texture.getTextureParameterizations()) {
                         GeometryReference reference = getGeometryReference(property);
                         if (reference != null && reference.getHref() != null) {
-                            targets.computeIfAbsent(
-                                    FeatureHelper.getIdFromReference(reference.getHref()),
-                                    v -> new ArrayList<>()).add(texture);
+                            String geometryId = FeatureHelper.getIdFromReference(reference.getHref());
+                            targets.computeIfAbsent(geometryId, v -> new ArrayList<>()).add(texture);
+                            textureAssociations.computeIfAbsent(textureId, v -> new ConcurrentHashMap<>())
+                                    .put(geometryId, property);
                         }
                     }
 
+                    texture.setTextureParameterizations(null);
                     super.visit(texture);
                 }
 
                 @Override
                 public void visit(GeoreferencedTexture texture) {
-                    for (GeometryReference reference : texture.getTargets()) {
-                        if (reference.getHref() != null) {
-                            targets.computeIfAbsent(
-                                    FeatureHelper.getIdFromReference(reference.getHref()),
-                                    v -> new ArrayList<>()).add(texture);
-                        }
-                    }
-
+                    addTargets(texture, texture.getTargets());
+                    texture.setTargets(null);
                     super.visit(texture);
                 }
 
                 @Override
                 public void visit(X3DMaterial material) {
-                    for (GeometryReference reference : material.getTargets()) {
+                    addTargets(material, material.getTargets());
+                    material.setTargets(null);
+                    super.visit(material);
+                }
+
+                private void addTargets(AbstractSurfaceData surfaceData, List<GeometryReference> references) {
+                    for (GeometryReference reference : references) {
                         if (reference.getHref() != null) {
                             targets.computeIfAbsent(
                                     FeatureHelper.getIdFromReference(reference.getHref()),
-                                    v -> new ArrayList<>()).add(material);
+                                    v -> new ArrayList<>()).add(surfaceData);
                         }
                     }
-
-                    super.visit(material);
                 }
             };
 
             DefaultReferenceResolver.newInstance().resolveReferences(appearances);
-            appearances.forEach(preprocessor::visit);
+            appearances.forEach(appearance -> {
+                appearance.accept(preprocessor);
+                appearance.setSurfaceData(null);
+            });
         }
     }
 
     void convertGlobalAppearance(VisitableObject object) {
+        process(object, removeTargets);
+    }
+
+    void convertAndRemoveGlobalAppearance(VisitableObject object) {
+        process(object, true);
+    }
+
+    private void process(VisitableObject object, boolean removeTargets) {
         if (!targets.isEmpty()) {
-            AppearanceProcessor processor = new AppearanceProcessor(object);
-            object.accept(processor);
+            try (CopySession session = copier.createSession()) {
+                object.accept(new AppearanceProcessor(object, session, removeTargets));
+            }
         }
     }
 
     private GeometryReference getGeometryReference(TextureAssociationProperty property) {
-        return property.getObject() != null && property.getObject().getTarget() != null ?
-                property.getObject().getTarget() :
-                null;
+        return property.getObject() != null && property.getObject().getTarget() != null
+                ? property.getObject().getTarget()
+                : null;
     }
 
     private class AppearanceProcessor extends ObjectWalker {
+        private final CopySession session;
+        private final boolean removeTargets;
         private final AbstractCityObject topLevelFeature;
 
-        AppearanceProcessor(VisitableObject object) {
-            topLevelFeature = object instanceof AbstractCityObject cityObject ?
-                    cityObject :
-                    object.getParent(AbstractCityObject.class);
+        AppearanceProcessor(VisitableObject object, CopySession session, boolean removeTargets) {
+            this.session = session;
+            this.removeTargets = removeTargets;
+            topLevelFeature = object instanceof AbstractCityObject cityObject
+                    ? cityObject
+                    : object.getParent(AbstractCityObject.class);
         }
 
         @Override
         public void visit(AbstractGeometry geometry) {
             if (geometry.getId() != null) {
-                List<AbstractSurfaceData> sources = targets.remove(geometry.getId());
+                List<AbstractSurfaceData> sources = removeTargets
+                        ? targets.remove(geometry.getId())
+                        : targets.get(geometry.getId());
                 if (sources != null) {
                     for (AbstractSurfaceData source : sources) {
                         AbstractGML target = getTargetObject(geometry);
@@ -215,13 +218,16 @@ public class GlobalAppearanceConverter {
             Appearance appearance = source.getParent(Appearance.class);
             AbstractSurfaceData surfaceData = getOrCreateSurfaceData(target, appearance, source);
             if (surfaceData instanceof ParameterizedTexture targetTexture) {
-                ParameterizedTexture texture = (ParameterizedTexture) source;
-                for (TextureAssociationProperty property : texture.getTextureParameterizations()) {
-                    GeometryReference reference = getGeometryReference(property);
-                    if (reference != null
-                            && reference.getHref() != null
-                            && FeatureHelper.getIdFromReference(reference.getHref()).equals(geometry.getId())) {
+                Map<String, TextureAssociationProperty> properties = textureAssociations.get(source.getId());
+                if (properties != null) {
+                    TextureAssociationProperty property = removeTargets
+                            ? properties.remove(geometry.getId())
+                            : properties.get(geometry.getId());
+                    if (property != null) {
                         targetTexture.getTextureParameterizations().add(property);
+                        if (removeTargets && properties.isEmpty()) {
+                            textureAssociations.remove(source.getId());
+                        }
                     }
                 }
             } else if (surfaceData instanceof X3DMaterial material) {
@@ -232,52 +238,32 @@ public class GlobalAppearanceConverter {
         }
 
         private Appearance getOrCreateAppearance(AbstractGML target, Appearance globalAppearance) {
-            List<AbstractAppearanceProperty> appearances = target instanceof AbstractCityObject ?
-                    ((AbstractCityObject) target).getAppearances() :
-                    ((ImplicitGeometry) target).getAppearances();
-
-            for (AbstractAppearanceProperty property : appearances) {
-                if (property.getObject() instanceof Appearance appearance) {
-                    if (globalAppearance.getLocalProperties().getAndCompare(ID, appearance.getLocalProperties().get(ID))) {
-                        return appearance;
-                    }
-                }
+            Appearance appearance = session.lookupClone(globalAppearance, Appearance.class);
+            if (appearance != null) {
+                return appearance;
             }
 
-            Appearance appearance = copyBuilder.shallowCopy(globalAppearance);
+            List<AbstractAppearanceProperty> appearances = target instanceof AbstractCityObject cityObject
+                    ? cityObject.getAppearances()
+                    : ((ImplicitGeometry) target).getAppearances();
+
+            appearance = copier.shallowCopy(globalAppearance, session);
             appearance.setId(target instanceof ImplicitGeometry ? FeatureHelper.createId() : null);
-            appearance.setSurfaceData(null);
-            appearance.setLocalProperties(null);
-            appearance.getLocalProperties().set(ID, globalAppearance.getLocalProperties().get(ID));
             appearances.add(new AbstractAppearanceProperty(appearance));
 
             return appearance;
         }
 
         private AbstractSurfaceData getOrCreateSurfaceData(AbstractGML target, Appearance globalAppearance, AbstractSurfaceData globalSurfaceData) {
-            Appearance appearance = getOrCreateAppearance(target, globalAppearance);
-            for (AbstractSurfaceDataProperty property : appearance.getSurfaceData()) {
-                if (property.getObject() != null) {
-                    AbstractSurfaceData surfaceData = property.getObject();
-                    if (globalSurfaceData.getLocalProperties().getAndCompare(ID, surfaceData.getLocalProperties().get(ID))) {
-                        return surfaceData;
-                    }
-                }
+            AbstractSurfaceData surfaceData = session.lookupClone(globalSurfaceData, AbstractSurfaceData.class);
+            if (surfaceData != null) {
+                return surfaceData;
             }
 
-            AbstractSurfaceData surfaceData = copyBuilder.shallowCopy(globalSurfaceData);
+            surfaceData = copier.shallowCopy(globalSurfaceData, session);
             surfaceData.setId(null);
-            surfaceData.setLocalProperties(null);
-            surfaceData.getLocalProperties().set(ID, globalSurfaceData.getLocalProperties().get(ID));
+            Appearance appearance = getOrCreateAppearance(target, globalAppearance);
             appearance.getSurfaceData().add(new AbstractSurfaceDataProperty(surfaceData));
-
-            if (surfaceData instanceof ParameterizedTexture texture) {
-                texture.setTextureParameterizations(null);
-            } else if (surfaceData instanceof X3DMaterial material) {
-                material.setTargets(null);
-            } else if (surfaceData instanceof GeoreferencedTexture texture) {
-                texture.setTargets(null);
-            }
 
             return surfaceData;
         }

@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.builder.sql;
@@ -24,6 +8,7 @@ package org.citydb.query.builder.sql;
 import org.citydb.query.builder.QueryBuildException;
 import org.citydb.query.builder.common.Type;
 import org.citydb.query.filter.operation.ArithmeticExpression;
+import org.citydb.query.filter.operation.ArithmeticOperator;
 import org.citydb.sqlbuilder.literal.ScalarExpression;
 import org.citydb.sqlbuilder.operation.Operators;
 import org.citydb.sqlbuilder.query.Select;
@@ -57,14 +42,25 @@ public class ArithmeticExpressionBuilder {
 
         if (leftOperand.getExpression() instanceof ScalarExpression leftExpression
                 && rightOperand.getExpression() instanceof ScalarExpression rightExpression) {
+            boolean useDoubleDivision = expression.getOperator() == ArithmeticOperator.DIVIDE
+                    && leftOperand.getType() == Type.INTEGER;
+
+            if (useDoubleDivision) {
+                leftOperand.cast(Type.DOUBLE, helper);
+            }
+
             return BuildResult.of(switch (expression.getOperator()) {
                 case PLUS -> Operators.plus(leftExpression, rightExpression);
                 case MINUS -> Operators.minus(leftExpression, rightExpression);
                 case MULTIPLY -> Operators.multiply(leftExpression, rightExpression);
-                case DIVIDE -> Operators.divide(leftExpression, rightExpression);
+                case DIVIDE -> Operators.divide(
+                        useDoubleDivision
+                                ? helper.getOperationHelper().castToDouble(leftExpression)
+                                : leftExpression,
+                        rightExpression);
                 case INT_DIVIDE -> helper.getOperationHelper().intDivision(leftExpression, rightExpression);
                 case POWER -> helper.getOperationHelper().power(leftExpression, rightExpression);
-                case MODULO -> Operators.modulo(leftExpression, rightExpression);
+                case MODULO -> helper.getOperationHelper().modulo(leftExpression, rightExpression);
             }, leftOperand.getType(), leftOperand, rightOperand);
         } else {
             throw new QueryBuildException("Failed to build arithmetic expression.");

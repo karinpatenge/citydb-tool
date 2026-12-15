@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.filter.encoding;
@@ -24,6 +8,7 @@ package org.citydb.query.filter.encoding;
 import org.citydb.query.filter.common.Expression;
 
 public class FilterTextParser {
+    private PropertyResolver propertyResolver;
 
     private FilterTextParser() {
     }
@@ -32,21 +17,24 @@ public class FilterTextParser {
         return new FilterTextParser();
     }
 
+    public FilterTextParser withPropertyResolver(PropertyResolver propertyResolver) {
+        this.propertyResolver = propertyResolver;
+        return this;
+    }
+
     public Expression parse(String text) throws FilterParseException {
-        return new FilterTextBuilder().build(parseRaw(text));
+        return new FilterTextBuilder(propertyResolver).build(parseRaw(text));
     }
 
     public <T extends Expression> T parse(String text, Class<T> type) throws FilterParseException {
         Expression expression = parse(text);
-        return type.isInstance(expression) ?
-                type.cast(expression) :
-                null;
+        return type.isInstance(expression)
+                ? type.cast(expression)
+                : null;
     }
 
     public Node parseRaw(String text) throws FilterParseException {
-        text = text != null ? text.replaceAll("''", "\\\\'") : "";
-        Tokenizer tokenizer = Tokenizer.of(text);
-
+        Tokenizer tokenizer = Tokenizer.of(text != null ? text : "");
         Node node = readBooleanExpression(tokenizer);
         if (tokenizer.lookAhead() == Token.EOF) {
             return node;
@@ -181,23 +169,23 @@ public class FilterTextParser {
 
     private Node readSpatialExpression(Tokenizer tokenizer) throws FilterParseException {
         Node geometry = readGeometryLiteral(tokenizer);
-        return geometry != Node.EMPTY ?
-                geometry :
-                readTerminal(tokenizer);
+        return geometry != Node.EMPTY
+                ? geometry
+                : readTerminal(tokenizer);
     }
 
     private Node readTemporalExpression(Tokenizer tokenizer) throws FilterParseException {
         Node timeInterval = readTimeIntervalLiteral(tokenizer);
-        return timeInterval != Node.EMPTY ?
-                timeInterval :
-                readTerminal(tokenizer);
+        return timeInterval != Node.EMPTY
+                ? timeInterval
+                : readTerminal(tokenizer);
     }
 
     private Node readArrayExpression(Tokenizer tokenizer) throws FilterParseException {
         Node array = readArray(tokenizer);
-        return array != Node.EMPTY ?
-                array :
-                readTerminal(tokenizer);
+        return array != Node.EMPTY
+                ? array
+                : readTerminal(tokenizer);
     }
 
     private Node readSqlExpression(Token sqlOperator, Tokenizer tokenizer) throws FilterParseException {
@@ -305,9 +293,9 @@ public class FilterTextParser {
 
     private Node readScalarExpression(Tokenizer tokenizer) throws FilterParseException {
         Node scalar = readArithmeticExpression(tokenizer);
-        return scalar != Node.EMPTY ?
-                scalar :
-                readTerminal(tokenizer);
+        return scalar != Node.EMPTY
+                ? scalar
+                : readTerminal(tokenizer);
     }
 
     private Node readArithmeticExpression(Tokenizer tokenizer) throws FilterParseException {
@@ -337,9 +325,9 @@ public class FilterTextParser {
             Token sign = tokenizer.nextToken();
             Node operand = readArithmeticOperand(tokenizer);
             if (operand != Node.EMPTY) {
-                return sign.getType() == TextToken.MINUS ?
-                        operand.setSign(sign.getType()) :
-                        operand;
+                return sign.getType() == TextToken.MINUS
+                        ? operand.setSign(sign.getType())
+                        : operand;
             } else {
                 throw new FilterParseException("Failed to parse signed arithmetic operand '" +
                         tokenizer.substring(sign, true) + "'.");
@@ -405,7 +393,9 @@ public class FilterTextParser {
     private Node readGeometryLiteral(Tokenizer tokenizer) throws FilterParseException {
         if (tokenizer.lookAhead().getType() == TextToken.BBOX) {
             return readBBoxLiteral(Node.of(tokenizer.nextToken()), tokenizer);
-        } else if (TextToken.GEOMETRIES.contains(tokenizer.lookAhead().getType())) {
+        } else if (tokenizer.lookAhead().getType() == TextToken.GEOMETRYCOLLECTION) {
+            return readGeometryCollectionLiteral(Node.of(tokenizer.nextToken()), tokenizer);
+        } else if (TextToken.GEOMETRY_TYPES.contains(tokenizer.lookAhead().getType())) {
             return Node.of(tokenizer.nextToken());
         } else {
             return Node.EMPTY;
@@ -422,17 +412,43 @@ public class FilterTextParser {
         return bbox;
     }
 
+    private Node readGeometryCollectionLiteral(Node collection, Tokenizer tokenizer) throws FilterParseException {
+        if (tokenizer.lookAhead().getValue().equalsIgnoreCase("Z")) {
+            tokenizer.nextToken();
+        }
+
+        if (tokenizer.lookAhead().getValue().equalsIgnoreCase("EMPTY")) {
+            throw new FilterParseException("Empty geometries are not supported as literals.");
+        }
+
+        require(tokenizer.nextToken(), TextToken.L_PAREN, "Failed to parse GEOMETRYCOLLECTION literal.");
+        do {
+            Token member = tokenizer.nextToken();
+            if (!TextToken.GEOMETRY_TYPES.contains(member.getType())
+                    || member.getType() == TextToken.BBOX
+                    || member.getType() == TextToken.GEOMETRYCOLLECTION) {
+                throw new FilterParseException("Failed to parse '" + member + "' as member of a " +
+                        "GEOMETRYCOLLECTION literal.");
+            }
+
+            collection.addChild(Node.of(member));
+        } while (tokenizer.nextToken().getType() == TextToken.COMMA);
+
+        require(tokenizer.currentToken(), TextToken.R_PAREN, "Failed to parse GEOMETRYCOLLECTION literal.");
+        return collection;
+    }
+
     private Node readNumericLiteral(Tokenizer tokenizer) throws FilterParseException {
         Token sign = tokenizer.lookAhead().getType() == TextToken.PLUS
-                || tokenizer.lookAhead().getType() == TextToken.MINUS ?
-                tokenizer.nextToken() :
-                Token.UNDEFINED;
+                || tokenizer.lookAhead().getType() == TextToken.MINUS
+                ? tokenizer.nextToken()
+                : Token.UNDEFINED;
 
         Node literal = readLiteral(tokenizer);
         if (literal != Node.EMPTY) {
-            return sign.getType() == TextToken.MINUS ?
-                    literal.setSign(sign.getType()) :
-                    literal;
+            return sign.getType() == TextToken.MINUS
+                    ? literal.setSign(sign.getType())
+                    : literal;
         } else {
             throw new FilterParseException("Failed to parse '" + tokenizer.currentToken() + "' as numeric literal.");
         }

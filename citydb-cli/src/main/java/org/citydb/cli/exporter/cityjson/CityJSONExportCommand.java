@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.exporter.cityjson;
@@ -25,9 +9,10 @@ import org.citydb.cli.ExecutionException;
 import org.citydb.cli.common.Command;
 import org.citydb.cli.exporter.ExportController;
 import org.citydb.cli.exporter.ExportOptions;
+import org.citydb.cli.exporter.QueryContext;
 import org.citydb.config.ConfigException;
 import org.citydb.config.common.ConfigObject;
-import org.citydb.database.DatabaseManager;
+import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.util.SqlHelper;
 import org.citydb.io.IOAdapter;
 import org.citydb.io.IOAdapterManager;
@@ -37,18 +22,15 @@ import org.citydb.io.writer.WriteOptions;
 import org.citydb.io.writer.options.OutputFormatOptions;
 import org.citydb.model.geometry.ImplicitGeometry;
 import org.citydb.operation.exporter.Exporter;
-import org.citydb.query.builder.sql.SqlBuildOptions;
-import org.citydb.query.builder.sql.SqlQueryBuilder;
 import org.citydb.sqlbuilder.common.SqlObject;
-import org.citydb.sqlbuilder.query.Select;
 import org.citygml4j.cityjson.adapter.appearance.serializer.AppearanceSerializer;
 import org.citygml4j.cityjson.adapter.geometry.serializer.GeometrySerializer;
 import org.citygml4j.cityjson.model.CityJSONVersion;
 import picocli.CommandLine;
 
-import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
@@ -105,6 +87,7 @@ public class CityJSONExportCommand extends ExportController {
     @CommandLine.Spec
     private CommandLine.Model.CommandSpec commandSpec;
 
+    private boolean useGlobalTemplates;
     private volatile boolean shouldRun = true;
     private Throwable exception;
 
@@ -170,50 +153,64 @@ public class CityJSONExportCommand extends ExportController {
     }
 
     @Override
-    protected void initialize(ExportOptions exportOptions, WriteOptions writeOptions, DatabaseManager databaseManager) throws ExecutionException {
+    protected void beforeExport(ExportOptions exportOptions, WriteOptions writeOptions, DatabaseAdapter adapter) throws ExecutionException {
         try {
-            if (databaseManager.getAdapter().getGeometryAdapter().hasImplicitGeometries()) {
-                logger.info("Retrieving global template geometries...");
-                Map<ImplicitGeometry, String> globalTemplates = new IdentityHashMap<>();
-                Exporter exporter = Exporter.newInstance();
-                SqlHelper helper = databaseManager.getAdapter().getSchemaAdapter().getSqlHelper();
+            useGlobalTemplates = getCityJSONFormatOptions(writeOptions).isJsonLines()
+                    && adapter.getGeometryAdapter().hasImplicitGeometries();
+        } catch (SQLException e) {
+            throw new ExecutionException("Failed to check for global template geometries.", e);
+        }
+    }
 
-                Select featureQuery = SqlQueryBuilder.of(databaseManager.getAdapter())
-                        .build(getQuery(exportOptions), SqlBuildOptions.defaults().omitDistinct(true));
-                SqlObject query = databaseManager.getAdapter().getSchemaAdapter()
-                        .getRecursiveImplicitGeometryQuery(featureQuery);
+    @Override
+    protected void beforeTileExport(QueryContext context, ExportOptions exportOptions, WriteOptions writeOptions, DatabaseAdapter adapter) throws ExecutionException {
+        if (!useGlobalTemplates) {
+            return;
+        }
 
-                try (Connection connection = databaseManager.getAdapter().getPool().getConnection();
-                     PreparedStatement stmt = helper.prepareStatement(query, connection);
-                     ResultSet rs = stmt.executeQuery()) {
-                    exporter.startSession(databaseManager.getAdapter(), exportOptions);
-                    while (shouldRun && rs.next()) {
-                        long id = rs.getLong("id");
-                        String lod = rs.getString("lod");
+        try {
+            logger.debug("Retrieving global template geometries...");
+            Map<ImplicitGeometry, String> globalTemplates = new IdentityHashMap<>();
+            SqlHelper helper = adapter.getSchemaAdapter().getSqlHelper();
+            SqlObject query = adapter.getSchemaAdapter()
+                    .getRecursiveImplicitGeometryQuery(context.getQueryExecutor().getSelect());
 
-                        exporter.exportImplicitGeometry(id).whenComplete((implicitGeometry, e) -> {
-                            if (implicitGeometry != null) {
-                                globalTemplates.put(implicitGeometry, lod);
-                            } else {
-                                shouldRun = false;
-                                exception = e;
-                            }
-                        });
-                    }
-                } finally {
-                    exporter.closeSession();
+            try (Exporter exporter = Exporter.newInstance();
+                 PreparedStatement stmt = helper.prepareStatement(query, context.getConnection());
+                 ResultSet rs = stmt.executeQuery()) {
+                exporter.startSession(adapter, exportOptions);
+                while (shouldRun && rs.next()) {
+                    long id = rs.getLong("id");
+                    String lod = rs.getString("lod");
+
+                    exporter.exportImplicitGeometry(id).whenComplete((implicitGeometry, e) -> {
+                        if (implicitGeometry != null) {
+                            globalTemplates.put(implicitGeometry, lod);
+                        } else {
+                            shouldRun = false;
+                            exception = e;
+                        }
+                    });
                 }
+            }
 
-                if (exception != null) {
-                    throw exception;
-                } else if (!globalTemplates.isEmpty()) {
-                    CityJSONFormatOptions options = writeOptions.getFormatOptions()
-                            .getOrElse(CityJSONFormatOptions.class, CityJSONFormatOptions::new);
-                    globalTemplates.forEach(options::addGlobalTemplate);
-                }
+            if (exception != null) {
+                throw exception;
+            } else if (!globalTemplates.isEmpty()) {
+                CityJSONFormatOptions formatOptions = getCityJSONFormatOptions(writeOptions);
+                globalTemplates.forEach(formatOptions::addGlobalTemplate);
             }
         } catch (Throwable e) {
             throw new ExecutionException("Failed to process global template geometries.", e);
+        }
+    }
+
+    private CityJSONFormatOptions getCityJSONFormatOptions(WriteOptions writeOptions) throws ExecutionException {
+        try {
+            return writeOptions.getFormatOptions()
+                    .getOrElse(CityJSONFormatOptions.class, CityJSONFormatOptions::new);
+        } catch (ConfigException e) {
+            throw new ExecutionException("Failed to get CityJSON format options from config.", e);
         }
     }
 

@@ -1,33 +1,19 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.importer;
 
-import com.alibaba.fastjson2.JSONWriter;
-import com.alibaba.fastjson2.annotation.JSONField;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.citydb.config.SerializableConfig;
+import org.citydb.config.encoding.DateTimeReader;
 import org.citydb.model.common.Matrix3x4;
 import org.citydb.model.encoding.Matrix3x4Reader;
 import org.citydb.model.encoding.Matrix3x4Writer;
 import org.citydb.operation.importer.options.CreationDateMode;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
@@ -35,20 +21,21 @@ import java.util.Optional;
 
 @SerializableConfig(name = "importOptions")
 public class ImportOptions {
-    public static final int DEFAULT_BATCH_SIZE = 20;
-
     private boolean failFast;
     private String tempDirectory;
     private int numberOfThreads;
-    private int batchSize = DEFAULT_BATCH_SIZE;
     private String updatingPerson;
     private String reasonForUpdate;
-    @JSONField(serializeFeatures = JSONWriter.Feature.WriteEnumUsingToString)
     private CreationDateMode creationDateMode = CreationDateMode.ATTRIBUTE_OR_NOW;
+    @JsonDeserialize(using = DateTimeReader.class)
     private OffsetDateTime creationDate;
     private String lineage;
-    @JSONField(serializeUsing = Matrix3x4Writer.class, deserializeUsing = Matrix3x4Reader.class)
+    @JsonSerialize(using = Matrix3x4Writer.class)
+    @JsonDeserialize(using = Matrix3x4Reader.class)
     private Matrix3x4 affineTransform;
+
+    @JsonIgnore
+    private OffsetDateTime importTime;
 
     public boolean isFailFast() {
         return failFast;
@@ -78,15 +65,6 @@ public class ImportOptions {
 
     public ImportOptions setNumberOfThreads(int numberOfThreads) {
         this.numberOfThreads = numberOfThreads;
-        return this;
-    }
-
-    public int getBatchSize() {
-        return batchSize;
-    }
-
-    public ImportOptions setBatchSize(int batchSize) {
-        this.batchSize = batchSize;
         return this;
     }
 
@@ -141,6 +119,15 @@ public class ImportOptions {
 
     public ImportOptions setAffineTransform(Matrix3x4 affineTransform) {
         this.affineTransform = affineTransform;
+        return this;
+    }
+
+    public Optional<OffsetDateTime> getImportTime() {
+        return Optional.ofNullable(importTime);
+    }
+
+    public ImportOptions setImportTime(OffsetDateTime importTime) {
+        this.importTime = importTime;
         return this;
     }
 }

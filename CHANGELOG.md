@@ -2,6 +2,208 @@
 
 ## [Unreleased]
 
+### Fixed
+- Fixed an issue where surface data was lost during import when it was referenced via XLink but defined in an
+  appearance excluded by the theme filter.
+
+## [2.0.0] - 2026-12-09
+
+### Added
+- Added the `--lod` and `--lod-mode` options to the `import citygml` and `import cityjson` commands for filtering
+  geometries by LoD.
+- Added support for defining a mapping of CityJSON LoDs in the `import cityjson` command.
+- Added support for `GEOMETRYCOLLECTION` geometry literals in CQL2 filter expressions.
+- Added API support for choosing how the LoD filter searches matching features. By default, the decision is based on
+  the planner statistics of the database.
+- Added API support for restricting database queries to features stored in a temporary table.
+- Added API support for referencing texture images and library objects by URI instead of writing them to files when
+  exporting.
+- Added the `--db-type` option and the `CITYDB_TYPE` environment variable for selecting the database system to
+  connect to.
+- Added the `databaseType` property to the connection details in the JSON output of the `connect` and `info`
+  commands.
+- Added the `--texture-buckets` option to the `export` commands for distributing texture files over subfolders.
+
+### Changed
+- **Breaking**: Java 21 is now the minimum required version for using citydb-tool.
+- **Breaking**: The LoD filter of the `export` commands always searches the entire feature including all its contained
+  features for matching LoDs. The `--lod-search-depth` option and the `searchDepth` setting of the JSON configuration
+  were removed.
+- **Breaking**: The `SchemaAdapter` methods for the LoD filter changed: `getRecursiveLodQuery` was replaced by
+  `getLodHelper` with a new `LodHelper`.
+- **Breaking**: The `delete` command always terminates contained features together with the terminated features, so
+  every feature below a terminated feature is terminated itself. The `--no-terminate-all` option and the
+  `terminateWithSubFeatures` setting of the JSON configuration were removed.
+- **Breaking**: The `--index-mode` option and the `indexMode` setting of the JSON configuration were removed from
+  the `delete` command. Dropping indexes rarely pays off for deletes, as finding the features to delete relies on them.
+- **Breaking**: Moved `SequentialWriter` from `citydb-cli` to `citydb-io` so that it can be reused outside the CLI.
+- **Breaking**: The `DeleteHelper` methods `deleteFeatures` and `terminateFeatures` no longer return the affected
+  feature IDs but pass them to an optional consumer, so that large results are not kept in memory.
+- **Breaking**: The `TempTableHelper` interface has a new method `getAnalyzeTempTable` for collecting statistics on
+  temporary tables. Temporary tables are analyzed after they have been filled, for example the page table of tiled
+  exports.
+- **Breaking**: The `TempTableHelper` interface has the new methods `getSchema` and `getCreateTempTableIndex`, so
+  that the database adapter decides in which schema temporary tables and their indexes are created.
+- **Breaking**: Validity settings are now part of the query. In the JSON configuration, `validityOptions` moved to
+  `query.validity`. A query without validity settings selects valid features only. Previously, a query executed
+  through the API selected all features. Use `Validity.all()` to select all features.
+- **Breaking**: Renamed the `databaseName` property of database connections to `databaseType`, both in the JSON
+  configuration and in the `ConnectionDetails` API.
+- **Breaking**: Added the abstract `modulo` method to `OperationHelper`, which database adapters must implement.
+- Improved the performance of the LoD filter for LoDs that only few features in the database have.
+- When importing, a contained feature without creation date inherits the creation date of its parent, and a contained
+  feature below a terminated feature is terminated with the termination date of its parent. Its own termination date
+  is only kept if it is earlier.
+- When exporting, the creation and termination dates of contained features are written if they differ from the dates
+  of their parent.
+- Exporting with `--validity invalid` exports features with the subfeatures they had at termination. Previously, it
+  exported all terminated subfeatures, including ones terminated earlier, and skipped still valid ones.
+- Descending sorts by the feature ID use the primary key index.
+- The start scripts no longer set the `APP_HOME` and `WORKING_DIR` environment variables.
+- The start scripts make all default JDK modules available, so that plugins can use JDK modules not required by
+  citydb-tool itself.
+
+### Fixed
+- Fixed validity options not being applied to nested features in CQL2 filters. [#100](https://github.com/3dcitydb/citydb-tool/issues/100)
+- Fixed exporting and deleting feature types without lifespan properties, such as point clouds, failing unless
+  `--validity all` was used.
+- Fixed CQL2 filters on multi-valued properties by evaluating predicates per value, so `NOT`, `<>`, `IS NULL`, and
+  predicates combined with `AND` or `OR` now follow CQL2 semantics instead of matching unrelated values.
+- Fixed `--limit` and `--start-index` being applied to each tile separately in tiled exports. Pagination now applies
+  to the whole export, and the tiles only split the selected features across files.
+- Fixed global templates missing from all but the first tile file in tiled `CityJSONSeq` exports.
+- Fixed CityGML imports with `--use-lod4-as-lod3` and several threads randomly keeping the original LoD3
+  geometry or dropping all geometry of a feature.
+- Fixed reading CityGML 2.0/1.0 `BuildingPart` elements nested within other `BuildingPart` elements.
+- Fixed CQL2 property references with an undefined namespace prefix being silently resolved as if they had no prefix.
+  Such references now fail with an error.
+- Fixed CQL2 property references below complex attributes, addresses, or column-based properties being silently
+  resolved as generic attributes.
+- Fixed empty WKT geometries in CQL2 filters causing parse or database errors. They are now rejected with an error.
+- Fixed backslashes being removed from CQL2 text string literals unless they start an escape sequence for a quote,
+  backslash, or control character. LIKE patterns such as `'%\_%'` now match a literal underscore.
+- Fixed external database adapters whose JDBC driver is placed in the `extensions` directory failing as soon as
+  the connection pool creates additional physical connections. The pool no longer loads the driver by class name
+  but uses a driver instance provided by the database adapter.
+- Fixed log messages being lost when the JVM shuts down, for example on `Ctrl+C`, because log4j was stopped before
+  running commands had finished logging.
+- Fixed non-portable SQL being generated for sorting, CQL2 index access, and the CQL2 modulo operator.
+- Fixed the `delete` command in preview mode not processing the last batch of features, so the preview reported
+  features that were not actually checked for deletion.
+- Fixed string values in logged SQL statements not being escaped, so statements containing single quotes could not
+  be copied and run.
+
+## [1.4.1] - 2026-10-26
+
+### Changed
+- Query sorting now explicitly places `NULL` values last.
+
+### Fixed
+- Fixed SQL expression and subquery filters being rendered as `IN (null)`.
+- Fixed CQL2 `/` filters with integer operands incorrectly using integer division.
+- Fixed CQL2 `div` filters with mixed numeric operands on PostgreSQL.
+- Fixed unary minus signs being dropped from SQL filters for properties, arithmetic expressions, and functions.
+- Fixed CQL2 filters containing empty string literals failing to parse.
+- Fixed pagination being applied before duplicate joined query rows were reduced to distinct features.
+- Fixed hit counts being limited by query pagination.
+- Fixed `S_DISJOINT` and `NOT S_INTERSECTS` filters on geometry properties by avoiding an incompatible bounding-box
+  prefilter.
+- Fixed 3D BBOX spatial predicates on envelope properties ignoring the Z range.
+- Fixed sorting by property paths with a feature type restriction ignoring the type restriction.
+- Fixed duplicate export of `class`, `function`, and `usage` classifiers of generic features as generic attributes
+  in CityGML exports.
+- Fixed CityGML 1.0 exports containing unsupported CityGML 2.0 constructs.
+- Fixed concurrent modification exceptions in `ModelWalker` during exports with LoD filters.
+- Fixed import appearance options not being respected for appearances assigned to implicit geometries.
+- Fixed imports failing when input directories contain unreadable files. Such files are now skipped gracefully with
+  a warning.
+- Fixed a regression that could cause texture imports from ZIP archives to fail.
+- Fixed an incorrect log message that showed the wrong delete mode when running the delete command.
+
+## [1.4.0] - 2026-09-02
+
+### Changed
+- Improved the performance of exporting features with implicit geometries.
+- Optimized the preprocessing of implicit geometries during imports to improve performance and reduce memory usage.
+- Improved the performance of resolving global appearances when reading CityGML datasets.
+- Renamed the `--plugins` option to `--extensions` to cover all types of citydb-tool extensions.
+- **Breaking:** Changed the `TOP_LEVEL_FEATURE` mode of the `ImplicitGeometryScope` reader option to return independent
+  copies of implicit geometry objects instead of shared objects, allowing each feature to be processed independently.
+- **Breaking:** Refactored and enhanced the Plugin API for the `import` and `export` commands.
+- **Breaking:** Made several changes to the data model in `org.citydb.model`, including:
+  - Removed the `Shareable` base class and restored parent references for implicit geometries.
+  - Refactored the `PropertyMap` API for setting and accessing feature properties.
+  - Replaced string-based implicit geometry references with `ImplicitGeometryReference`.
+
+### Added
+- Added the `ImplicitGeometryScope` export option to control how implicit geometries are shared between top-level
+  features when exporting from the database.
+  - `GLOBAL` (default): Implicit geometries are exported once and reused across all top-level features.
+  - `TOP_LEVEL_FEATURE`: Implicit geometries are exported for each top-level feature and reused only within that
+    feature. This mode produces self-contained features, simplifying parallel processing but substantially increasing
+    export time. This was the previous default behavior.
+- Added the `--skip-empty-tiles` option to the `export` command to delete empty tile files during tiled exports.
+- Added support for configuring metadata properties in output files through `metadataOptions` in the JSON configuration.
+- Added CityGML write options to the JSON configuration, allowing XML prefixes and schema locations to be customized.
+- Added support for deep copies of all model classes.
+- Added a state-preserving `prepass` to `FeatureReader` to avoid repeated processing of global appearances and
+  implicit geometries.
+- Added a JSON schema for plugin metadata.
+
+### Fixed
+- Fixed reference points of implicit geometries not being transformed into the target reference system during exports. [#83](https://github.com/3dcitydb/citydb-tool/issues/83)
+- Fixed incorrect envelope computation for implicit geometries during database imports.
+- Fixed CityGML xAL 3.0 address output to follow the examples in the CityGML 3.0 specification.
+- Fixed the resolution of cross-LoD references for implicit geometries.
+- Fixed the `mimeType` property not being written in CityGML exports for implicit geometries using library objects.
+- Fixed input files not being closed properly during imports, preventing resource leaks.
+- Fixed incorrect entry names when reading ZIP input files.
+- Fixed the LoD filter not being reset between feature exports.
+- Fixed an issue where duplicate property rows in query results could cause subsequent feature properties to be
+  missing from exports.
+
+## [1.3.2] - 2026-05-31
+
+### Fixed
+- Fixed a regression that prevented textures assigned to implicit geometries through global appearances from
+  being imported.
+
+## [1.3.1] - 2026-05-08
+
+### Fixed
+- Fixed the import of implicit geometries when import filters are applied.
+- Fixed the import of implicit geometries and global appearances when `--import-mode` is set to `terminate`.
+- Fixed an issue in the database report where properties of generic feature types were incorrectly counted as
+  generic attributes.
+- Fixed a concurrency issue that could lead to a `NullPointerException` when resolving global and cross-LoD geometry
+  references during imports.
+
+## [1.3.0] - 2026-03-09
+
+### Added
+- Added `ImplicitGeometryScope` reader option to control how implicit geometries are shared between top-level
+  features when reading CityGML/CityJSON files.
+  - `GLOBAL` (default): implicit geometries are parsed once and reused across all top-level features.
+  - `TOP_LEVEL_FEATURE`: implicit geometries are resolved per top-level feature and reused only within that
+    feature. This mode produces self-contained features, simplifying parallel processing. A new `ReferenceResolver`
+    helper class provides convenient access to referenced objects. With this mode, the resulting top-level feature
+    structure matches that of the database export. [#73](https://github.com/3dcitydb/citydb-tool/pull/73)
+
+### Changed
+- Improved error handling when writing ZIP output files.
+- Improved import performance for features having many appearances.
+- Improved import performance for features with deeply nested sub-features.
+- Removed `TextureImageProperty` and `Reference` from the data model.
+- Reworked `DatabaseAdapter` interface to simplify support for databases beyond PostgreSQL/PostGIS.
+
+### Fixed
+- Fixed an issue where the file name was not correctly retrieved from texture images provided as URLs.
+- Fixed reading and importing duplicate sub-features within the same top-level feature.
+- Fixed local references to library objects in CityGML exports.
+- Fixed missing sub-features referenced from multiple parent features in CityGML exports.
+- Fixed CityJSON export to avoid using newline-delimited `CityJSONSeq` for CityJSON version `1.0`.
+- Fixed loading of database and I/O adapters as external plugins.
+
 ## [1.2.0] - 2025-12-06
 
 ### Added
@@ -59,7 +261,13 @@
 
 This is the initial release of citydb-tool.
 
-[Unreleased]: https://github.com/3dcitydb/citydb-tool/compare/v1.2.0..HEAD
+[Unreleased]: https://github.com/3dcitydb/citydb-tool/compare/v2.0.0..HEAD
+[2.0.0]: https://github.com/3dcitydb/citydb-tool/releases/tag/v2.0.0
+[1.4.1]: https://github.com/3dcitydb/citydb-tool/releases/tag/v1.4.1
+[1.4.0]: https://github.com/3dcitydb/citydb-tool/releases/tag/v1.4.0
+[1.3.2]: https://github.com/3dcitydb/citydb-tool/releases/tag/v1.3.2
+[1.3.1]: https://github.com/3dcitydb/citydb-tool/releases/tag/v1.3.1
+[1.3.0]: https://github.com/3dcitydb/citydb-tool/releases/tag/v1.3.0
 [1.2.0]: https://github.com/3dcitydb/citydb-tool/releases/tag/v1.2.0
 [1.1.0]: https://github.com/3dcitydb/citydb-tool/releases/tag/v1.1.0
 [1.0.0]: https://github.com/3dcitydb/citydb-tool/releases/tag/v1.0.0

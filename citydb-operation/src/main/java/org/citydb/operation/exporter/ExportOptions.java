@@ -1,27 +1,11 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter;
 
-import com.alibaba.fastjson2.annotation.JSONField;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.citydb.config.SerializableConfig;
 import org.citydb.config.common.SrsReference;
 import org.citydb.core.concurrent.LazyCheckedInitializer;
@@ -30,9 +14,13 @@ import org.citydb.core.file.output.RegularOutputFile;
 import org.citydb.model.common.Matrix3x4;
 import org.citydb.model.encoding.Matrix3x4Reader;
 import org.citydb.model.encoding.Matrix3x4Writer;
+import org.citydb.model.feature.Validity;
 import org.citydb.operation.exporter.options.AppearanceOptions;
+import org.citydb.operation.exporter.options.ExternalFileResolver;
+import org.citydb.operation.exporter.options.ImplicitGeometryScope;
 import org.citydb.operation.exporter.options.LodOptions;
-import org.citydb.operation.exporter.options.ValidityOptions;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -41,42 +29,27 @@ import java.util.Optional;
 
 @SerializableConfig(name = "exportOptions")
 public class ExportOptions {
-    @JSONField(serialize = false, deserialize = false)
+    @JsonIgnore
     private final LazyCheckedInitializer<OutputFile, IOException> tempOutputFile = LazyCheckedInitializer.of(
             () -> new RegularOutputFile(Files.createTempDirectory("citydb-").resolve("output.tmp")));
 
-    @JSONField(serialize = false, deserialize = false)
-    private OutputFile outputFile;
     private int numberOfThreads;
     private boolean useAbsoluteResourcePaths;
     private SrsReference targetSrs;
-    @JSONField(serializeUsing = Matrix3x4Writer.class, deserializeUsing = Matrix3x4Reader.class)
+    @JsonSerialize(using = Matrix3x4Writer.class)
+    @JsonDeserialize(using = Matrix3x4Reader.class)
     private Matrix3x4 affineTransform;
-    private ValidityOptions validityOptions;
     private LodOptions lodOptions;
     private AppearanceOptions appearanceOptions;
 
-    public OutputFile getOutputFile() {
-        if (outputFile == null) {
-            try {
-                outputFile = tempOutputFile.get();
-            } catch (IOException e) {
-                throw new RuntimeException("Failed to create temporary output directory.", e);
-            }
-        }
-
-        return outputFile;
-    }
-
-    public ExportOptions setOutputFile(OutputFile outputFile) {
-        this.outputFile = outputFile;
-        return this;
-    }
-
-    public ExportOptions setOutputDirectory(Path outputDirectory) {
-        outputFile = new RegularOutputFile(outputDirectory.resolve("output.tmp"));
-        return this;
-    }
+    @JsonIgnore
+    private Validity validity;
+    @JsonIgnore
+    private OutputFile outputFile;
+    @JsonIgnore
+    private ImplicitGeometryScope implicitGeometryScope;
+    @JsonIgnore
+    private ExternalFileResolver externalFileResolver;
 
     public int getNumberOfThreads() {
         return numberOfThreads;
@@ -114,12 +87,12 @@ public class ExportOptions {
         return this;
     }
 
-    public Optional<ValidityOptions> getValidityOptions() {
-        return Optional.ofNullable(validityOptions);
+    public Validity getValidity() {
+        return validity != null ? validity : Validity.valid();
     }
 
-    public ExportOptions setValidityOptions(ValidityOptions validityOptions) {
-        this.validityOptions = validityOptions;
+    public ExportOptions setValidity(Validity validity) {
+        this.validity = validity;
         return this;
     }
 
@@ -138,6 +111,46 @@ public class ExportOptions {
 
     public ExportOptions setAppearanceOptions(AppearanceOptions appearanceOptions) {
         this.appearanceOptions = appearanceOptions;
+        return this;
+    }
+
+    public OutputFile getOutputFile() {
+        if (outputFile == null) {
+            try {
+                outputFile = tempOutputFile.get();
+            } catch (IOException e) {
+                throw new RuntimeException("Failed to create temporary output directory.", e);
+            }
+        }
+
+        return outputFile;
+    }
+
+    public ExportOptions setOutputFile(OutputFile outputFile) {
+        this.outputFile = outputFile;
+        return this;
+    }
+
+    public ExportOptions setOutputDirectory(Path outputDirectory) {
+        outputFile = new RegularOutputFile(outputDirectory.resolve("output.tmp"));
+        return this;
+    }
+
+    public ImplicitGeometryScope getImplicitGeometryScope() {
+        return implicitGeometryScope != null ? implicitGeometryScope : ImplicitGeometryScope.GLOBAL;
+    }
+
+    public ExportOptions setImplicitGeometryScope(ImplicitGeometryScope implicitGeometryScope) {
+        this.implicitGeometryScope = implicitGeometryScope;
+        return this;
+    }
+
+    public Optional<ExternalFileResolver> getExternalFileResolver() {
+        return Optional.ofNullable(externalFileResolver);
+    }
+
+    public ExportOptions setExternalFileResolver(ExternalFileResolver externalFileResolver) {
+        this.externalFileResolver = externalFileResolver;
         return this;
     }
 }

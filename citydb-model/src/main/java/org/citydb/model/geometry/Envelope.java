@@ -1,33 +1,18 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.geometry;
 
 import org.citydb.model.common.Child;
+import org.citydb.model.util.CopySession;
 
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 
-public class Envelope extends Child implements SpatialObject {
+public final class Envelope extends Child implements SpatialObject {
     private final Coordinate lowerCorner;
     private final Coordinate upperCorner;
     private Integer srid;
@@ -208,9 +193,9 @@ public class Envelope extends Child implements SpatialObject {
     }
 
     public Envelope include(Coordinate coordinate) {
-        return coordinate.getDimension() == 2 ?
-                include(coordinate.getX(), coordinate.getY()) :
-                include(coordinate.getX(), coordinate.getY(), coordinate.getZ());
+        return coordinate.getDimension() == 2
+                ? include(coordinate.getX(), coordinate.getY())
+                : include(coordinate.getX(), coordinate.getY(), coordinate.getZ());
     }
 
     public Envelope include(Envelope envelope) {
@@ -251,5 +236,17 @@ public class Envelope extends Child implements SpatialObject {
         return Polygon.of(LinearRing.of(Arrays.asList(lowerCorner, lowerRight, upperCorner, upperLeft, lowerCorner)))
                 .setSRID(srid)
                 .setSrsIdentifier(srsIdentifier);
+    }
+
+    @Override
+    protected Envelope createClone(CopySession session) {
+        return new Envelope(lowerCorner.copy(), upperCorner.copy());
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        Envelope envelope = (Envelope) clone;
+        envelope.srid = srid;
+        envelope.srsIdentifier = srsIdentifier;
     }
 }

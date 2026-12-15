@@ -1,39 +1,22 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.connect;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONWriter;
-import org.apache.logging.log4j.Logger;
+import org.citydb.cli.CommandHelper;
 import org.citydb.cli.ExecutionException;
 import org.citydb.cli.common.Command;
-import org.citydb.cli.common.ConfigOption;
 import org.citydb.cli.common.ConnectionOptions;
-import org.citydb.cli.logging.LoggerManager;
-import org.citydb.cli.util.CommandHelper;
+import org.citydb.cli.common.Inject;
 import org.citydb.cli.util.ConnectionInfoBuilder;
-import org.citydb.config.Config;
+import org.citydb.core.json.JsonMapping;
 import org.citydb.database.DatabaseManager;
+import org.citydb.database.adapter.DatabaseAdapterManager;
 import org.citydb.database.connection.ConnectionDetails;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
 
 import java.io.OutputStream;
@@ -49,19 +32,19 @@ public class ConnectCommand implements Command {
             heading = "Database connection options:%n")
     private ConnectionOptions connectionOptions;
 
-    @ConfigOption
-    private Config config;
+    @Inject
+    private CommandHelper helper;
 
-    private final Logger logger = LoggerManager.getInstance().getLogger(ConnectCommand.class);
-    private final CommandHelper helper = CommandHelper.getInstance();
+    private final Logger logger = LoggerFactory.getLogger(ConnectCommand.class);
 
     public Integer call() throws ExecutionException {
-        ConnectionDetails connectionDetails = helper.getConnectionDetails(connectionOptions, config);
+        ConnectionDetails connectionDetails = helper.getConnectionDetails(connectionOptions);
         DatabaseManager databaseManager = helper.getDatabaseManager();
+        DatabaseAdapterManager databaseAdapterManager = helper.getDatabaseAdapterManager();
 
         try {
             logger.info("Testing connection to database {}.", connectionDetails.toConnectString());
-            databaseManager.connect(connectionDetails);
+            databaseManager.connect(connectionDetails, databaseAdapterManager);
         } catch (Exception e) {
             throw new ExecutionException("Failed to connect to the database.", e);
         }
@@ -71,8 +54,8 @@ public class ConnectCommand implements Command {
         if (outputOptions.isOutputSpecified()) {
             logger.info("Writing connection info as JSON to {}.", outputOptions);
             try (OutputStream stream = outputOptions.openStream()) {
-                JSON.writeTo(stream, ConnectionInfoBuilder.build(databaseManager.getAdapter()),
-                        JSONWriter.Feature.PrettyFormatWith2Space);
+                JsonMapping.prettyMapper().writeValue(stream,
+                        ConnectionInfoBuilder.build(databaseManager.getAdapter()));
             } catch (Exception e) {
                 throw new ExecutionException("Failed to write connection info as JSON.", e);
             }

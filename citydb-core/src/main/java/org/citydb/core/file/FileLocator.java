@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.core.file;
@@ -24,6 +8,7 @@ package org.citydb.core.file;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -56,18 +41,16 @@ public class FileLocator {
     }
 
     public static FileLocator of(String location) {
-        try {
-            return FileLocator.of(new URL(location));
-        } catch (Exception e) {
-            return new FileLocator(Path.of(location));
-        }
+        URL url = parseURL(location);
+        return url != null
+                ? new FileLocator(url)
+                : new FileLocator(Path.of(location));
     }
 
     public static FileLocator of(InputFile file, String location) throws IOException {
-        try {
-            return FileLocator.of(new URL(location));
-        } catch (Exception e) {
-            //
+        URL url = parseURL(location);
+        if (url != null) {
+            return FileLocator.of(url);
         }
 
         if ("/".equals(file.getSeparator())) {
@@ -79,14 +62,6 @@ public class FileLocator {
             path = file.resolve(location);
         } catch (Exception e) {
             //
-        }
-
-        if (file.getFileType() == FileType.ARCHIVE && (path == null || !Files.exists(path))) {
-            try {
-                path = file.getFile().getParent().resolve(location);
-            } catch (Exception e) {
-                //
-            }
         }
 
         if (path == null) {
@@ -105,9 +80,9 @@ public class FileLocator {
     }
 
     public InputStream openStream() throws IOException {
-        return new BufferedInputStream(url != null ?
-                url.openStream() :
-                Files.newInputStream(path));
+        return new BufferedInputStream(url != null
+                ? url.openStream()
+                : Files.newInputStream(path));
     }
 
     public String getFileLocation() {
@@ -115,9 +90,21 @@ public class FileLocator {
     }
 
     public String getFileName() {
-        return path != null ?
-                path.getFileName().toString() :
-                Paths.get(url.getPath()).getFileName().toString();
+        return path != null
+                ? path.getFileName().toString()
+                : Paths.get(url.getPath()).getFileName().toString();
+    }
+
+    private static URL parseURL(String location) {
+        if (location.indexOf("://") > 0) {
+            try {
+                return URI.create(location).toURL();
+            } catch (Exception e) {
+                //
+            }
+        }
+
+        return null;
     }
 
     @Override

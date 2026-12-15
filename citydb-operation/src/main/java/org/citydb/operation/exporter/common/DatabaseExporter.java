@@ -1,30 +1,11 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter.common;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.JSONReader;
+import org.citydb.core.json.Json;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.geometry.GeometryException;
 import org.citydb.database.schema.SchemaMapping;
@@ -38,6 +19,8 @@ import org.citydb.model.property.DataType;
 import org.citydb.operation.exporter.ExportException;
 import org.citydb.operation.exporter.ExportHelper;
 import org.citydb.operation.exporter.util.TableHelper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -80,21 +63,21 @@ public abstract class DatabaseExporter {
         return !rs.wasNull() ? value == 1 : null;
     }
 
-    protected JSONObject getJSONObject(String content) {
-        return JSON.parseObject(content, JSONReader.Feature.UseDoubleForDecimals);
+    protected ObjectNode getJsonObject(String content) {
+        return Json.readObject(content);
     }
 
-    protected JSONArray getJSONArray(String content) {
-        return JSON.parseArray(content, JSONReader.Feature.UseDoubleForDecimals);
+    protected ArrayNode getJsonArray(String content) {
+        return Json.readArray(content);
     }
 
     protected Name getName(String nameColumn, String namespaceIdColumn, ResultSet rs) throws SQLException {
         String localName = rs.getString(nameColumn);
         if (!rs.wasNull()) {
             int namespaceId = rs.getInt(namespaceIdColumn);
-            return !rs.wasNull() ?
-                    Name.of(localName, schemaMapping.getNamespace(namespaceId).getURI()) :
-                    Name.of(localName);
+            return !rs.wasNull()
+                    ? Name.of(localName, schemaMapping.getNamespace(namespaceId).getURI())
+                    : Name.of(localName);
         }
 
         return null;
@@ -102,16 +85,16 @@ public abstract class DatabaseExporter {
 
     protected DataType getDataType(String column, ResultSet rs) throws SQLException {
         int dataTypeId = rs.getInt(column);
-        return !rs.wasNull() ?
-                DataType.of(schemaMapping.getDataType(dataTypeId).getName()) :
-                null;
+        return !rs.wasNull()
+                ? DataType.of(schemaMapping.getDataType(dataTypeId).getName())
+                : null;
     }
 
     protected ArrayValue getArrayValue(String content) {
         if (content != null) {
-            JSONArray json = getJSONArray(content);
+            ArrayNode json = getJsonArray(content);
             if (json != null) {
-                return ArrayValue.ofList(json);
+                return ArrayValue.ofList(Json.listOf(json));
             }
         }
 
@@ -128,11 +111,11 @@ public abstract class DatabaseExporter {
 
     protected Geometry<?> getGeometry(Object geometryObject) throws ExportException {
         try {
-            return geometryObject != null ?
-                    adapter.getGeometryAdapter().getGeometry(geometryObject)
-                            .setSRID(helper.getSRID())
-                            .setSrsIdentifier(helper.getSrsIdentifier()) :
-                    null;
+            return geometryObject != null
+                    ? adapter.getGeometryAdapter().getGeometry(geometryObject)
+                    .setSRID(helper.getSRID())
+                    .setSrsIdentifier(helper.getSrsIdentifier())
+                    : null;
         } catch (GeometryException e) {
             throw new ExportException("Failed to convert database geometry.", e);
         }

@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.util;
@@ -41,6 +25,7 @@ import org.citydb.sqlbuilder.operation.Case;
 import org.citydb.sqlbuilder.operation.Exists;
 import org.citydb.sqlbuilder.operation.Operators;
 import org.citydb.sqlbuilder.query.Select;
+import org.citydb.sqlbuilder.query.Selection;
 import org.citydb.sqlbuilder.schema.Column;
 import org.citydb.sqlbuilder.schema.Table;
 
@@ -66,7 +51,7 @@ public abstract class StatisticsHelper {
 
     public abstract DatabaseSize getDatabaseSize(Connection connection) throws DatabaseException, SQLException;
 
-    protected abstract Column getGeometryType(Table geometryData);
+    protected abstract Selection<?> getGeometryType(Table geometryData);
 
     public record FeatureInfo(long count, Envelope extent) {
     }
@@ -96,7 +81,8 @@ public abstract class StatisticsHelper {
         }
 
         Map<FeatureType, Long> featureCount = new IdentityHashMap<>();
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             SchemaMapping schemaMapping = getSchemaMapping();
             while (rs.next()) {
@@ -131,15 +117,16 @@ public abstract class StatisticsHelper {
         }
 
         Map<FeatureType, FeatureInfo> featureCount = new IdentityHashMap<>();
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             SchemaMapping schemaMapping = getSchemaMapping();
             while (rs.next()) {
                 FeatureType featureType = schemaMapping.getFeatureType(rs.getInt(1));
                 Envelope envelope = adapter.getGeometryAdapter().getEnvelope(rs.getObject(3));
-                featureCount.put(featureType, new FeatureInfo(rs.getLong(2), envelope != null ?
-                        envelope.setSRID(adapter.getDatabaseMetadata().getSpatialReference().getSRID()) :
-                        Envelope.empty()));
+                featureCount.put(featureType, new FeatureInfo(rs.getLong(2), envelope != null
+                        ? envelope.setSRID(adapter.getDatabaseMetadata().getSpatialReference().getSRID())
+                        : Envelope.empty()));
             }
         } catch (GeometryException e) {
             throw new DatabaseException("Failed to query and aggregate feature extents.", e);
@@ -166,7 +153,7 @@ public abstract class StatisticsHelper {
 
     public Map<GeometryType, Long> getGeometryCount(FeatureScope scope, Connection connection) throws SQLException {
         Table geometryData = Table.of(org.citydb.database.schema.Table.GEOMETRY_DATA.getName(), getSchema());
-        Column type = getGeometryType(geometryData);
+        Selection<?> type = getGeometryType(geometryData);
 
         Select select = Select.newInstance()
                 .select(type, Function.of("count", geometryData.column("id")))
@@ -178,7 +165,8 @@ public abstract class StatisticsHelper {
         }
 
         Map<GeometryType, Long> geometryCount = new EnumMap<>(GeometryType.class);
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
                 GeometryType geometryType = GeometryType.fromDatabaseValue(rs.getInt(1));
@@ -212,7 +200,8 @@ public abstract class StatisticsHelper {
                 .select(Function.of("count", implicitGeometry.column("id")))
                 .from(implicitGeometry);
 
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             FeatureType featureType = getSchemaMapping().getFeatureType(Name.of("ImplicitGeometry", Namespaces.CORE));
             return Pair.of(featureType, rs.next() ? rs.getLong(1) : 0);
@@ -240,7 +229,8 @@ public abstract class StatisticsHelper {
         }
 
         Set<String> lods = new HashSet<>();
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
                 lods.add(rs.getString(1));
@@ -270,7 +260,8 @@ public abstract class StatisticsHelper {
         }
 
         Map<String, Long> appearanceCount = new HashMap<>();
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
                 String name = rs.getString(1);
@@ -300,7 +291,8 @@ public abstract class StatisticsHelper {
         }
 
         Set<String> themes = new HashSet<>();
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
                 String theme = rs.getString(1);
@@ -351,11 +343,12 @@ public abstract class StatisticsHelper {
 
         adapter.getSchemaAdapter().getDummyTable().ifPresent(select::from);
 
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
-            return rs.next() ?
-                    new SurfaceDataInfo(rs.getBoolean(1), rs.getBoolean(2), rs.getBoolean(3)) :
-                    new SurfaceDataInfo(false, false, false);
+            return rs.next()
+                    ? new SurfaceDataInfo(rs.getBoolean(1), rs.getBoolean(2), rs.getBoolean(3))
+                    : new SurfaceDataInfo(false, false, false);
         }
     }
 
@@ -388,7 +381,8 @@ public abstract class StatisticsHelper {
         }
 
         Map<FeatureType, Long> surfaceDataCount = new IdentityHashMap<>();
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             SchemaMapping schemaMapping = getSchemaMapping();
             while (rs.next()) {
@@ -416,7 +410,8 @@ public abstract class StatisticsHelper {
                         .and(appearance.column("implicit_geometry_id").isNull()))
                 .fetch(1);
 
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             return rs.next();
         }
@@ -442,13 +437,21 @@ public abstract class StatisticsHelper {
                         .eq(schemaMapping.getNamespaceByURI(Namespaces.GENERICS).getId()));
 
         Map<FeatureType, Map<String, Set<DataType>>> genericAttributes = new IdentityHashMap<>();
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
                 FeatureType featureType = schemaMapping.getFeatureType(rs.getInt(1));
+                String name = rs.getString(2);
+
+                if (Namespaces.GENERICS.equals(featureType.getName().getNamespace())
+                        && featureType.getDeclaredProperties().containsKey(Name.of(name, Namespaces.GENERICS))) {
+                    continue;
+                }
+
                 DataType dataType = schemaMapping.getDataType(rs.getInt(3));
                 genericAttributes.computeIfAbsent(featureType, k -> new IdentityHashMap<>())
-                        .computeIfAbsent(rs.getString(2), k -> new HashSet<>())
+                        .computeIfAbsent(name, k -> new HashSet<>())
                         .add(dataType);
             }
         }
@@ -480,7 +483,8 @@ public abstract class StatisticsHelper {
             select.where(address.column("id").in(inner));
         }
 
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             FeatureType featureType = getSchemaMapping().getFeatureType(Name.of("Address", Namespaces.CORE));
             return Pair.of(featureType, rs.next() ? rs.getLong(1) : 0);
@@ -508,7 +512,8 @@ public abstract class StatisticsHelper {
         }
 
         Map<String, Long> featureCount = new HashMap<>();
-        try (PreparedStatement stmt = connection.prepareStatement(select.toSql());
+        try (PreparedStatement stmt = adapter.getSchemaAdapter().getSqlHelper().prepareStatement(select, connection,
+                StatementOptions.defaults().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             while (rs.next()) {
                 featureCount.put(rs.getString(1), rs.getLong(2));

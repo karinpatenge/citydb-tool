@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter.util;
@@ -26,18 +10,17 @@ import org.citydb.model.appearance.SurfaceDataProperty;
 import org.citydb.model.common.DatabaseDescriptor;
 import org.citydb.model.common.Visitable;
 import org.citydb.model.feature.Feature;
-import org.citydb.model.geometry.ImplicitGeometry;
 import org.citydb.model.property.Attribute;
 import org.citydb.model.property.FeatureProperty;
-import org.citydb.model.property.ImplicitGeometryProperty;
 import org.citydb.model.property.Property;
 import org.citydb.model.util.AffineTransformer;
+import org.citydb.model.util.GeometryInfo;
 import org.citydb.model.walker.ModelWalker;
 import org.citydb.operation.exporter.ExportHelper;
 
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.Iterator;
-import java.util.Map;
 import java.util.Set;
 
 public class Postprocessor {
@@ -58,17 +41,14 @@ public class Postprocessor {
     }
 
     public void process(Feature feature) {
-        Map<String, ImplicitGeometry> implicitGeometries = helper.getLodFilter().removeGeometries(feature);
         appearanceHelper.assignSurfaceData(feature, helper.getSurfaceDataMapper());
 
         if (helper.getLodFilter().hasRemovedGeometry()) {
-            Set<String> featureIds = helper.getLodFilter().removeEmptyFeatures(feature);
+            Set<String> featureIds = removeEmptyFeatures(feature);
             Set<String> surfaceDataIds = appearanceHelper.removeEmptySurfaceData(feature);
 
-            if (!featureIds.isEmpty()
-                    || !surfaceDataIds.isEmpty()
-                    || !implicitGeometries.isEmpty()) {
-                processReferences(feature, featureIds, surfaceDataIds, implicitGeometries);
+            if (!featureIds.isEmpty() || !surfaceDataIds.isEmpty()) {
+                processReferences(feature, featureIds, surfaceDataIds);
             }
 
             if (!surfaceDataIds.isEmpty()) {
@@ -95,7 +75,31 @@ public class Postprocessor {
         sortAttributes(visitable);
     }
 
-    private void processReferences(Feature feature, Set<String> featureIds, Set<String> surfaceDataIds, Map<String, ImplicitGeometry> implicitGeometries) {
+    private Set<String> removeEmptyFeatures(Feature feature) {
+        Set<String> featureIds = new HashSet<>();
+        feature.accept(new ModelWalker() {
+            @Override
+            public void visit(FeatureProperty property) {
+                Feature child = property.getObject().orElse(null);
+                if (child != null && hasEmptyGeometry(child)) {
+                    property.removeFromParent();
+                    child.getObjectId().ifPresent(featureIds::add);
+                } else {
+                    super.visit(property);
+                }
+            }
+        });
+
+        return featureIds;
+    }
+
+    private boolean hasEmptyGeometry(Feature feature) {
+        GeometryInfo geometryInfo = feature.getGeometryInfo(GeometryInfo.Mode.INCLUDE_CONTAINED_FEATURES);
+        return !geometryInfo.hasGeometries()
+                && !geometryInfo.hasImplicitGeometries();
+    }
+
+    private void processReferences(Feature feature, Set<String> featureIds, Set<String> surfaceDataIds) {
         feature.accept(new ModelWalker() {
             @Override
             public void visit(FeatureProperty property) {
@@ -113,13 +117,6 @@ public class Postprocessor {
                             .filter(surfaceDataIds::contains)
                             .ifPresent(reference -> iterator.remove());
                 }
-            }
-
-            @Override
-            public void visit(ImplicitGeometryProperty property) {
-                property.getReference()
-                        .map(implicitGeometries::remove)
-                        .ifPresent(property::setObject);
             }
         });
     }

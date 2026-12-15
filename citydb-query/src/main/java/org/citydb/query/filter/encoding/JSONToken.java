@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.filter.encoding;
@@ -51,6 +35,7 @@ public enum JSONToken {
     TYPE("type"),
     PROPERTY("property"),
     COORDINATES("coordinates"),
+    GEOMETRIES("geometries"),
     AND("and"),
     OR("or"),
     NOT("not"),
@@ -104,10 +89,10 @@ public enum JSONToken {
     static final EnumSet<JSONToken> TEMPORAL_OPERATORS = EnumSet.of(T_AFTER, T_BEFORE, T_CONTAINS, T_DISJOINT,
             T_DURING, T_EQUALS, T_FINISHEDBY, T_FINISHES, T_INTERSECTS, T_MEETS, T_METBY, T_OVERLAPPEDBY, T_OVERLAPS,
             T_STARTEDBY, T_STARTS);
-    static final EnumSet<JSONToken> GEOMETRIES = EnumSet.of(BBOX, POINT, LINESTRING, POLYGON, MULTIPOINT,
+    static final EnumSet<JSONToken> GEOMETRY_TYPES = EnumSet.of(BBOX, POINT, LINESTRING, POLYGON, MULTIPOINT,
             MULTILINESTRING, MULTIPOLYGON, GEOMETRYCOLLECTION);
 
-    private final static Map<String, JSONToken> keywords = new HashMap<>();
+    private static final Map<String, JSONToken> keywords = new HashMap<>();
     private final String token;
 
     JSONToken(String token) {
@@ -119,9 +104,9 @@ public enum JSONToken {
     }
 
     static JSONToken of(String token) {
-        return token != null ?
-                keywords.getOrDefault(token.toUpperCase(Locale.ROOT), UNDEFINED) :
-                UNDEFINED;
+        return token != null
+                ? keywords.getOrDefault(token.toUpperCase(Locale.ROOT), UNDEFINED)
+                : UNDEFINED;
     }
 
     public String value() {

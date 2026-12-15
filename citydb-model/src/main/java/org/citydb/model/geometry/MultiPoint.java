@@ -1,35 +1,26 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.geometry;
 
+import org.citydb.model.common.Child;
+import org.citydb.model.common.ChildList;
 import org.citydb.model.common.Visitor;
+import org.citydb.model.util.CopySession;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-public class MultiPoint extends Geometry<MultiPoint> {
+public final class MultiPoint extends Geometry<MultiPoint> {
     private final List<Point> points;
+
+    private MultiPoint(int initialCapacity) {
+        points = new ChildList<>(initialCapacity, this);
+    }
 
     private MultiPoint(List<Point> points) {
         Objects.requireNonNull(points, "The point list must not be null.");
@@ -69,11 +60,18 @@ public class MultiPoint extends Geometry<MultiPoint> {
     }
 
     @Override
-    public MultiPoint copy() {
-        return new MultiPoint(points.stream()
-                .map(Point::copy)
-                .toArray(Point[]::new))
-                .copyPropertiesFrom(this);
+    protected MultiPoint createClone(CopySession session) {
+        return new MultiPoint(points.size());
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        MultiPoint multiPoint = (MultiPoint) clone;
+        super.copyPropertiesTo(multiPoint, session);
+
+        for (Point point : points) {
+            multiPoint.points.add(copy(point, session));
+        }
     }
 
     @Override

@@ -1,36 +1,19 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.appearance;
 
-import org.citydb.model.common.Matrix3x4;
-import org.citydb.model.common.Name;
-import org.citydb.model.common.Namespaces;
-import org.citydb.model.common.Visitor;
+import org.citydb.model.common.*;
 import org.citydb.model.geometry.LinearRing;
 import org.citydb.model.geometry.Surface;
+import org.citydb.model.util.CopySession;
 
 import java.util.*;
+import java.util.function.Predicate;
 
-public class ParameterizedTexture extends Texture<ParameterizedTexture> {
+public final class ParameterizedTexture extends Texture<ParameterizedTexture> {
     private Map<LinearRing, List<TextureCoordinate>> textureCoordinates;
     private Map<Surface<?>, Matrix3x4> worldToTextureMappings;
 
@@ -113,9 +96,8 @@ public class ParameterizedTexture extends Texture<ParameterizedTexture> {
 
         if (hasTextureCoordinates()) {
             targets.addAll(textureCoordinates.keySet().stream()
-                    .map(linearRing -> linearRing.getParent().orElse(null))
+                    .<Surface<?>>map(linearRing -> linearRing.getParent(Surface.class))
                     .filter(Objects::nonNull)
-                    .map(surface -> (Surface<?>) surface)
                     .toList());
         }
 
@@ -124,6 +106,50 @@ public class ParameterizedTexture extends Texture<ParameterizedTexture> {
         }
 
         return targets;
+    }
+
+    @Override
+    public void removeTargetsIf(Predicate<? super Surface<?>> filter) {
+        if (hasTextureCoordinates()) {
+            textureCoordinates.keySet().removeIf(ring -> {
+                Surface<?> surface = ring.getParent(Surface.class);
+                return surface != null && filter.test(surface);
+            });
+        }
+
+        if (hasWorldToTextureMappings()) {
+            worldToTextureMappings.keySet().removeIf(filter);
+        }
+    }
+
+    @Override
+    protected ParameterizedTexture createClone(CopySession session) {
+        return new ParameterizedTexture();
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        ParameterizedTexture texture = (ParameterizedTexture) clone;
+        super.copyPropertiesTo(texture, session);
+
+        if (textureCoordinates != null) {
+            texture.textureCoordinates = new IdentityHashMap<>(textureCoordinates.size());
+            for (Map.Entry<LinearRing, List<TextureCoordinate>> entry : textureCoordinates.entrySet()) {
+                List<TextureCoordinate> coordinates = new ArrayList<>(entry.getValue().size());
+                for (TextureCoordinate coordinate : entry.getValue()) {
+                    coordinates.add(coordinate.copy());
+                }
+
+                texture.textureCoordinates.put(copy(entry.getKey(), session), coordinates);
+            }
+        }
+
+        if (worldToTextureMappings != null) {
+            texture.worldToTextureMappings = new IdentityHashMap<>(worldToTextureMappings.size());
+            for (Map.Entry<Surface<?>, Matrix3x4> entry : worldToTextureMappings.entrySet()) {
+                texture.worldToTextureMappings.put(copy(entry.getKey(), session), entry.getValue().copy());
+            }
+        }
     }
 
     @Override

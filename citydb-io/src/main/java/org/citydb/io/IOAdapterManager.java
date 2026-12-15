@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io;
@@ -29,7 +13,6 @@ import java.util.stream.Collectors;
 
 public class IOAdapterManager {
     private final Map<String, IOAdapterInfo> adapters = new HashMap<>();
-    private Map<String, List<IOAdapterException>> exceptions;
 
     private IOAdapterManager() {
     }
@@ -38,23 +21,17 @@ public class IOAdapterManager {
         return new IOAdapterManager();
     }
 
-    public IOAdapterManager load() {
+    public IOAdapterManager load() throws IOAdapterException {
         return load(Thread.currentThread().getContextClassLoader());
     }
 
-    public IOAdapterManager load(ClassLoader loader) {
+    public IOAdapterManager load(ClassLoader loader) throws IOAdapterException {
         for (IOAdapter adapter : ServiceLoader.load(IOAdapter.class, loader)) {
-            if ((exceptions != null
-                    && exceptions.containsKey(adapter.getClass().getName()))
-                    || adapters.containsKey(adapter.getClass().getName())) {
+            if (adapters.containsKey(adapter.getClass().getName())) {
                 continue;
             }
 
-            try {
-                register(adapter, loader, false);
-            } catch (IOAdapterException e) {
-                addException(adapter, "Failed to load the IO adapter " + adapter.getClass().getName() + ".", e);
-            }
+            register(adapter, loader, false);
         }
 
         return this;
@@ -105,9 +82,9 @@ public class IOAdapterManager {
 
     public <T extends IOAdapter> T getAdapter(Class<T> type) {
         IOAdapterInfo info = adapters.get(type.getName());
-        return info != null && type.isInstance(info.adapter) ?
-                type.cast(info.adapter) :
-                null;
+        return info != null && type.isInstance(info.adapter)
+                ? type.cast(info.adapter)
+                : null;
     }
 
     public IOAdapter getAdapterForFileFormat(String name) {
@@ -166,32 +143,15 @@ public class IOAdapterManager {
         return info != null ? info.fileExtensions : Collections.emptySet();
     }
 
-    public boolean hasExceptions() {
-        return exceptions != null && !exceptions.isEmpty();
-    }
-
-    public Map<String, List<IOAdapterException>> getExceptions() {
-        return exceptions != null ? exceptions : Collections.emptyMap();
-    }
-
-    private void addException(IOAdapter adapter, String message, Exception cause) {
-        if (exceptions == null) {
-            exceptions = new HashMap<>();
-        }
-
-        exceptions.computeIfAbsent(adapter.getClass().getName(), v -> new ArrayList<>())
-                .add(new IOAdapterException(message, cause));
-    }
-
     private String processFileExtension(String fileExtension) {
         if (fileExtension != null) {
             if (fileExtension.startsWith(".")) {
                 fileExtension = fileExtension.substring(1);
             }
 
-            return !fileExtension.isEmpty() ?
-                    fileExtension.toLowerCase(Locale.ROOT) :
-                    null;
+            return !fileExtension.isEmpty()
+                    ? fileExtension.toLowerCase(Locale.ROOT)
+                    : null;
         } else {
             return null;
         }

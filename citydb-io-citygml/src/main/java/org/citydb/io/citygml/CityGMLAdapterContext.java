@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml;
@@ -33,8 +17,6 @@ import org.citydb.model.common.Child;
 import org.citydb.model.common.Name;
 import org.citygml4j.core.ade.ADEException;
 import org.citygml4j.core.ade.ADERegistry;
-import org.citygml4j.xml.CityGMLContext;
-import org.citygml4j.xml.CityGMLContextException;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -44,15 +26,13 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class CityGMLAdapterContext {
-    private final CityGMLContext context;
     private final Map<String, BuilderInfo> builders = new ConcurrentHashMap<>();
     private final Map<String, Map<String, SerializerInfo>> serializers = new ConcurrentHashMap<>();
 
     CityGMLAdapterContext(ClassLoader loader) throws IOAdapterException {
         try {
             ADERegistry.getInstance().loadADEs(loader);
-            context = CityGMLContext.newInstance(loader);
-        } catch (ADEException | CityGMLContextException e) {
+        } catch (ADEException e) {
             throw new IOAdapterException("Failed to create CityGML context.", e);
         }
 
@@ -60,23 +40,19 @@ public class CityGMLAdapterContext {
         loadSerializers(loader);
     }
 
-    public CityGMLContext getCityGMLContext() {
-        return context;
-    }
-
     @SuppressWarnings("unchecked")
     public <T, R extends Child> ModelBuilder<T, R> getBuilder(Class<T> sourceType, Class<R> targetType) {
         BuilderInfo info = builders.get(sourceType.getName());
-        return info != null && targetType.isAssignableFrom(info.targetType) ?
-                (ModelBuilder<T, R>) info.builder :
-                null;
+        return info != null && targetType.isAssignableFrom(info.targetType)
+                ? (ModelBuilder<T, R>) info.builder
+                : null;
     }
 
     public <T, R extends ModelBuilder<T, ? extends Child>> R getBuilderByType(Class<T> sourceType, Class<R> builderType) {
         BuilderInfo info = builders.get(sourceType.getName());
-        return info != null && builderType.isInstance(info.builder) ?
-                builderType.cast(info.builder) :
-                null;
+        return info != null && builderType.isInstance(info.builder)
+                ? builderType.cast(info.builder)
+                : null;
     }
 
     @SuppressWarnings("unchecked")
@@ -86,9 +62,9 @@ public class CityGMLAdapterContext {
                 .get(name.getLocalName());
         return info != null
                 && sourceType.isAssignableFrom(info.sourceType)
-                && targetType.isAssignableFrom(info.targetType) ?
-                (ModelSerializer<T, R>) info.serializer :
-                null;
+                && targetType.isAssignableFrom(info.targetType)
+                ? (ModelSerializer<T, R>) info.serializer
+                : null;
     }
 
     public <T, R extends ModelSerializer<?, T>> R getSerializerByType(Name name, Class<T> sourceType, Class<R> serializerType) {
@@ -97,9 +73,9 @@ public class CityGMLAdapterContext {
                 .get(name.getLocalName());
         return info != null
                 && sourceType.isAssignableFrom(info.targetType)
-                && serializerType.isInstance(info.serializer) ?
-                serializerType.cast(info.serializer) :
-                null;
+                && serializerType.isInstance(info.serializer)
+                ? serializerType.cast(info.serializer)
+                : null;
     }
 
     @SuppressWarnings("rawtypes")

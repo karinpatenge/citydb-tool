@@ -13,7 +13,7 @@ See the `LICENSE` file for more details.
 
 ## Latest release
 
-The latest stable release of citydb-tool is `1.2.0`.
+The latest stable release of citydb-tool is `2.0.0`.
 
 Download the latest citydb-tool release as ZIP package
 [here](https://github.com/3dcitydb/citydb-tool/releases/latest). Previous releases are available from the
@@ -42,12 +42,12 @@ Usage: citydb [OPTIONS] COMMAND
 Command-line interface for the 3D City Database.
       [@<filename>...]       One or more argument files containing options.
       --config-file=<file>   Load configuration from this file.
-  -L, --log-level=<level>    Log level: fatal, error, warn, info, debug, trace
+  -L, --log-level=<level>    Log level: error, warn, info, debug, trace
                                (default: info).
       --log-file=<file>      Write log messages to this file.
       --quiet                Disable console log messages.
       --pid-file=<file>      Create a file containing the process ID.
-      --plugins=<dir>        Load plugins from this directory.
+      --extensions=<dir>     Load extensions from this directory.
       --use-plugin=<plugin[=true|false]>[,<plugin[=true|false]>...]
                              Enable or disable plugins with a matching fully
                                qualified class name (default: true).
@@ -70,7 +70,7 @@ the command you want to learn more about:
 
 ## System requirements
 
-* Java 17 or higher
+* Java 21 or higher
 
 The citydb-tool can be run on any platform providing appropriate Java support.
 
@@ -92,6 +92,7 @@ The environment variables listed below can be used to specify a 3DCityDB v5 conn
 container, mount a host folder to `/data` inside the container.
 
     docker run --rm --name citydb-tool [-i -t] \
+        [-e CITYDB_TYPE=theDBType] \
         [-e CITYDB_HOST=the.host.de] \
         [-e CITYDB_PORT=5432] \
         [-e CITYDB_NAME=theDBName] \
@@ -110,7 +111,7 @@ local machine and run the following command from the root of the repository.
     > gradlew installDist
 
 The script automatically downloads all required dependencies for building and running the citydb-tool. So make sure you
-are connected to the internet. The build process runs on all major operating systems and only requires a Java 11 JDK or
+are connected to the internet. The build process runs on all major operating systems and only requires a Java 21 JDK or
 higher to run.
 
 If the build was successful, you will find the citydb-tool package under `citydb-cli/build/install`.

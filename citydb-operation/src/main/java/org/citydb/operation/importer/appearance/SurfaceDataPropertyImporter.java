@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.importer.appearance;
@@ -54,17 +38,14 @@ public class SurfaceDataPropertyImporter extends DatabaseImporter {
 
         SurfaceData<?> surfaceData = property.getObject().orElse(null);
         if (surfaceData != null && canImport(surfaceData)) {
-            long surfaceDataId = 0;
-            if (surfaceData instanceof ParameterizedTexture texture) {
-                surfaceDataId = tableHelper.getOrCreateImporter(ParameterizedTextureImporter.class)
-                        .doImport(texture);
-            } else if (surfaceData instanceof X3DMaterial material) {
-                surfaceDataId = tableHelper.getOrCreateImporter(X3DMaterialImporter.class)
+            long surfaceDataId = switch (surfaceData) {
+                case ParameterizedTexture texture ->
+                        tableHelper.getOrCreateImporter(ParameterizedTextureImporter.class).doImport(texture);
+                case X3DMaterial material -> tableHelper.getOrCreateImporter(X3DMaterialImporter.class)
                         .doImport(material);
-            } else if (surfaceData instanceof GeoreferencedTexture texture) {
-                surfaceDataId = tableHelper.getOrCreateImporter(GeoreferencedTextureImporter.class)
-                        .doImport(texture);
-            }
+                case GeoreferencedTexture texture ->
+                        tableHelper.getOrCreateImporter(GeoreferencedTextureImporter.class).doImport(texture);
+            };
 
             if (surfaceDataId > 0) {
                 stmt.setLong(3, surfaceDataId);
@@ -72,10 +53,10 @@ public class SurfaceDataPropertyImporter extends DatabaseImporter {
                 stmt.setNull(3, Types.BIGINT);
             }
         } else {
-            String reference = surfaceData != null ?
-                    surfaceData.getOrCreateObjectId() :
-                    property.getReference().orElseThrow(() -> new ImportException("The surface data property " +
-                            "contains neither an object nor a reference."));
+            String reference = surfaceData != null
+                    ? surfaceData.getOrCreateObjectId()
+                    : property.getReference().orElseThrow(() -> new ImportException(
+                    "The surface data property contains neither an object nor a reference."));
             cacheReference(CacheType.SURFACE_DATA, reference, propertyId);
             stmt.setNull(3, Types.BIGINT);
         }

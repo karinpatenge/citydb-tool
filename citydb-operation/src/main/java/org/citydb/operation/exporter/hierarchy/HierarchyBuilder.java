@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter.hierarchy;
@@ -36,6 +20,7 @@ import org.citydb.operation.exporter.geometry.ImplicitGeometryExporter;
 import org.citydb.operation.exporter.options.AppearanceOptions;
 import org.citydb.operation.exporter.property.PropertyExporter;
 import org.citydb.operation.exporter.property.PropertyStub;
+import org.citydb.operation.exporter.util.ImplicitGeometryRegistry;
 import org.citydb.operation.exporter.util.LodFilter;
 import org.citydb.operation.exporter.util.TableHelper;
 import org.citydb.operation.exporter.util.ValidityFilter;
@@ -47,6 +32,7 @@ import java.util.*;
 public class HierarchyBuilder {
     private final long rootId;
     private final ExportHelper helper;
+    private final ImplicitGeometryRegistry implicitGeometryRegistry;
     private final ValidityFilter validityFilter;
     private final LodFilter lodFilter;
     private final TableHelper tableHelper;
@@ -58,6 +44,8 @@ public class HierarchyBuilder {
     private HierarchyBuilder(long rootId, ExportHelper helper) {
         this.rootId = rootId;
         this.helper = helper;
+
+        implicitGeometryRegistry = helper.getImplicitGeometryRegistry();
         validityFilter = helper.getValidityFilter();
         lodFilter = helper.getLodFilter();
         tableHelper = helper.getTableHelper();
@@ -72,64 +60,58 @@ public class HierarchyBuilder {
     }
 
     public HierarchyBuilder initialize(ResultSet rs) throws ExportException, SQLException {
+        loadFeatures(rs);
+        if (hierarchy.getFeature(rootId) != null) {
+            if (lodFilter.requiresAvailableLods()) {
+                lodFilter.setAvailableLods(getLods());
+            }
+
+            loadResources();
+        }
+
+        return this;
+    }
+
+    private void loadFeatures(ResultSet rs) throws ExportException, SQLException {
+        Set<Long> propertyIds = new HashSet<>();
         Set<Long> featureIds = new HashSet<>();
-        Set<Long> geometryIds = new HashSet<>();
-        Set<Long> appearanceIds = new HashSet<>();
-        Set<Long> addressIds = new HashSet<>();
-        Set<Long> implicitGeometryIds = new HashSet<>();
         Map<Long, Integer> referees = new HashMap<>();
 
         while (rs.next()) {
-            long featureId = rs.getLong("val_feature_id");
-            if (!rs.wasNull() && hierarchy.getFeature(featureId) == null) {
-                featureIds.add(featureId);
-            }
-
-            long geometryId = rs.getLong("val_geometry_id");
-            if (!rs.wasNull()
-                    && hierarchy.getGeometry(geometryId) == null
-                    && lodFilter.filter(rs.getString("val_lod"))) {
-                geometryIds.add(geometryId);
-            }
-
-            if (exportAppearances) {
-                long appearanceId = rs.getLong("val_appearance_id");
-                if (!rs.wasNull()) {
-                    appearanceIds.add(appearanceId);
-                }
-            }
-
-            long addressId = rs.getLong("val_address_id");
-            if (!rs.wasNull()) {
-                addressIds.add(addressId);
-            }
-
-            long implicitGeometryId = rs.getLong("val_implicitgeom_id");
-            if (!rs.wasNull() && lodFilter.filter(rs.getString("val_lod"))) {
-                implicitGeometryIds.add(implicitGeometryId);
+            if (!propertyIds.add(rs.getLong("id"))) {
+                continue;
             }
 
             long parentFeatureId = rs.getLong("feature_id");
+            if (rs.wasNull()) {
+                continue;
+            }
+
+            long featureId = rs.getLong("val_feature_id");
             if (!rs.wasNull()) {
-                PropertyStub propertyStub = tableHelper.getOrCreateExporter(PropertyExporter.class)
-                        .doExport(parentFeatureId, rs);
-                if (propertyStub != null) {
-                    propertyStubs.computeIfAbsent(parentFeatureId, v -> new ArrayList<>()).add(propertyStub);
-                    if (propertyStub.getDataType() == DataType.FEATURE_PROPERTY) {
-                        referees.merge(featureId, 1, Integer::sum);
-                    }
+                featureIds.add(featureId);
+            }
+
+            PropertyStub propertyStub = tableHelper.getOrCreateExporter(PropertyExporter.class)
+                    .doExport(parentFeatureId, rs);
+            if (propertyStub != null) {
+                propertyStubs.computeIfAbsent(parentFeatureId, v -> new ArrayList<>()).add(propertyStub);
+                if (propertyStub.getDataType() == DataType.FEATURE_PROPERTY) {
+                    referees.merge(featureId, 1, Integer::sum);
                 }
             }
         }
 
         if (!featureIds.isEmpty()) {
             Set<Long> removedFeatureIds = new HashSet<>();
-            for (Map.Entry<Long, Feature> entry : tableHelper.getOrCreateExporter(FeatureExporter.class)
-                    .doExport(featureIds).entrySet()) {
+            Map<Long, Feature> features = tableHelper.getOrCreateExporter(FeatureExporter.class).doExport(featureIds);
+            Feature root = features.get(rootId);
+
+            for (Map.Entry<Long, Feature> entry : features.entrySet()) {
                 long featureId = entry.getKey();
                 Feature feature = entry.getValue();
                 if (!removedFeatureIds.contains(featureId)) {
-                    if (featureId != rootId && !validityFilter.filter(feature)) {
+                    if (featureId != rootId && !validityFilter.filter(feature, root)) {
                         removeFeature(featureId, removedFeatureIds, referees);
                     } else {
                         hierarchy.addFeature(featureId, feature);
@@ -141,17 +123,48 @@ public class HierarchyBuilder {
                 hierarchy.getFeatures().keySet().removeAll(removedFeatureIds);
             }
         }
+    }
+
+    private void loadResources() throws ExportException, SQLException {
+        Set<Long> geometryIds = new HashSet<>();
+        Set<Long> addressIds = new HashSet<>();
+        Set<Long> appearanceIds = new HashSet<>();
+        Set<Long> implicitGeometryIds = new HashSet<>();
+
+        for (List<PropertyStub> propertyStubs : this.propertyStubs.values()) {
+            Iterator<PropertyStub> iterator = propertyStubs.iterator();
+            while (iterator.hasNext()) {
+                PropertyStub propertyStub = iterator.next();
+                if (propertyStub.getGeometryId() != null) {
+                    if (lodFilter.filter(propertyStub.getLod())) {
+                        geometryIds.add(propertyStub.getGeometryId());
+                    } else {
+                        iterator.remove();
+                    }
+                }
+
+                if (propertyStub.getAddressId() != null) {
+                    addressIds.add(propertyStub.getAddressId());
+                }
+
+                if (exportAppearances && propertyStub.getAppearanceId() != null) {
+                    appearanceIds.add(propertyStub.getAppearanceId());
+                }
+
+                if (propertyStub.getImplicitGeometryId() != null) {
+                    if (lodFilter.filter(propertyStub.getLod())) {
+                        implicitGeometryIds.add(propertyStub.getImplicitGeometryId());
+                    } else {
+                        iterator.remove();
+                    }
+                }
+            }
+        }
 
         if (!geometryIds.isEmpty()) {
             tableHelper.getOrCreateExporter(GeometryExporter.class)
                     .doExport(geometryIds, false)
                     .forEach(hierarchy::addGeometry);
-        }
-
-        if (exportAppearances) {
-            tableHelper.getOrCreateExporter(AppearanceExporter.class)
-                    .doExport(appearanceIds, implicitGeometryIds)
-                    .forEach(hierarchy::addAppearance);
         }
 
         if (!addressIds.isEmpty()) {
@@ -160,13 +173,24 @@ public class HierarchyBuilder {
                     .forEach(hierarchy::addAddress);
         }
 
-        if (!implicitGeometryIds.isEmpty()) {
-            tableHelper.getOrCreateExporter(ImplicitGeometryExporter.class)
-                    .doExport(implicitGeometryIds, hierarchy.getAppearances().values())
-                    .forEach(hierarchy::addImplicitGeometry);
-        }
+        Set<Long> implicitGeometryIdsToExport = implicitGeometryRegistry.claim(implicitGeometryIds);
+        try {
+            if (exportAppearances) {
+                tableHelper.getOrCreateExporter(AppearanceExporter.class)
+                        .doExport(appearanceIds, implicitGeometryIdsToExport)
+                        .forEach(hierarchy::addAppearance);
+            }
 
-        return this;
+            if (!implicitGeometryIdsToExport.isEmpty()) {
+                implicitGeometryRegistry.resolve(implicitGeometryIdsToExport, ids ->
+                                tableHelper.getOrCreateExporter(ImplicitGeometryExporter.class)
+                                        .doExport(ids, hierarchy.getImplicitGeometryAppearances()))
+                        .forEach(hierarchy::addImplicitGeometry);
+            }
+        } catch (Exception e) {
+            implicitGeometryRegistry.fail(implicitGeometryIdsToExport, e);
+            throw e;
+        }
     }
 
     public Hierarchy build() {
@@ -217,5 +241,21 @@ public class HierarchyBuilder {
                 }
             }
         }
+    }
+
+    private Set<String> getLods() {
+        Set<String> lods = new HashSet<>();
+        for (List<PropertyStub> propertyStubs : this.propertyStubs.values()) {
+            for (PropertyStub propertyStub : propertyStubs) {
+                if (propertyStub.getGeometryId() != null || propertyStub.getImplicitGeometryId() != null) {
+                    String lod = propertyStub.getLod();
+                    if (lod != null) {
+                        lods.add(lod);
+                    }
+                }
+            }
+        }
+
+        return lods;
     }
 }

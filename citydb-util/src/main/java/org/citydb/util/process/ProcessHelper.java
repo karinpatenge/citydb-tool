@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.util.process;
@@ -233,9 +217,9 @@ public class ProcessHelper {
                 inTask.cancel(true);
             }
 
-            return exitCodeMapper != null ?
-                    exitCodeMapper.applyAsInt(process.exitValue()) :
-                    process.exitValue();
+            return exitCodeMapper != null
+                    ? exitCodeMapper.applyAsInt(process.exitValue())
+                    : process.exitValue();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ProcessException("Process helper was interrupted while running process.", e);
@@ -266,28 +250,38 @@ public class ProcessHelper {
         }
     }
 
-    private void waitForProcess(ProcessHandle processHandle) throws ProcessException {
+    private void waitForProcess(ProcessHandle processHandle) throws ProcessException, InterruptedException {
         CompletableFuture<ProcessHandle> onExit = processHandle.onExit();
 
-        if (processTimeout > 0) {
-            ProcessHandle exitHandle = onExit.completeOnTimeout(null, processTimeout, TimeUnit.SECONDS).join();
-            if (exitHandle == null) {
-                logger.debug("Process did not exit within {} seconds. Killing process.", processTimeout);
-                processHandle.destroy();
-                exitHandle = onExit.completeOnTimeout(null, GRACEFUL_KILL_TIMEOUT, TimeUnit.SECONDS).join();
-                if (exitHandle == null) {
+        try {
+            if (processTimeout > 0) {
+                try {
+                    onExit.get(processTimeout, TimeUnit.SECONDS);
+                    return;
+                } catch (TimeoutException e) {
+                    logger.debug("Process did not exit within {} seconds. Killing process.", processTimeout);
+                    processHandle.destroy();
+                }
+
+                try {
+                    onExit.get(GRACEFUL_KILL_TIMEOUT, TimeUnit.SECONDS);
+                } catch (TimeoutException e) {
                     processHandle.destroyForcibly();
-                    exitHandle = onExit.completeOnTimeout(null, GRACEFUL_KILL_TIMEOUT, TimeUnit.SECONDS).join();
-                    if (exitHandle == null) {
-                        logger.debug("Process did not terminate after forced kill within timeout.");
-                    }
+                }
+
+                try {
+                    onExit.get(GRACEFUL_KILL_TIMEOUT, TimeUnit.SECONDS);
+                } catch (TimeoutException e) {
+                    logger.debug("Process did not terminate after forced kill within timeout.");
                 }
 
                 throw new ProcessException("Process did not complete before the " +
                         processTimeout + "-second timeout.");
             }
-        } else {
-            onExit.join();
+
+            onExit.get();
+        } catch (ExecutionException e) {
+            throw new ProcessException("Failed to wait for process termination.", e.getCause());
         }
     }
 

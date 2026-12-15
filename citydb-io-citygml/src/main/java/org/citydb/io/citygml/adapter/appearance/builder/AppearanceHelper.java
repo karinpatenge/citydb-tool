@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.adapter.appearance.builder;
@@ -57,6 +41,7 @@ public class AppearanceHelper {
     private final Map<AbstractSurfaceData, SurfaceData<?>> surfaceData = new IdentityHashMap<>();
     private final Map<GMLObject, List<TargetContext<Surface<?>>>> surfaces = new IdentityHashMap<>();
     private final Map<GMLObject, List<TargetContext<LinearRing>>> rings = new IdentityHashMap<>();
+    private final Set<String> surfaceDataIdCache = new HashSet<>();
     private boolean processAppearances = true;
     private Set<String> themes;
 
@@ -73,6 +58,10 @@ public class AppearanceHelper {
         processAppearances = options.isReadAppearances();
         themes = options.hasThemes() ? options.getThemes() : null;
         return this;
+    }
+
+    public boolean lookupAndPut(AbstractSurfaceData surfaceData) {
+        return surfaceData.getId() != null && !surfaceDataIdCache.add(surfaceData.getId());
     }
 
     public org.citydb.model.appearance.Appearance getAppearance(AbstractAppearance source) throws ModelBuildException {
@@ -105,10 +94,10 @@ public class AppearanceHelper {
         }
     }
 
-    public void processTargets(AbstractFeature feature) {
-        if (processAppearances) {
+    public void processTargets(VisitableObject object) {
+        if (processAppearances && !surfaceData.isEmpty()) {
             AppearanceCollector collector = new AppearanceCollector();
-            for (AppearanceCollector.Context context : collector.collect(feature)) {
+            for (AppearanceCollector.Context context : collector.collect(object)) {
                 for (Appearance appearance : context.appearances) {
                     processor.process(appearance, context.properties);
                 }
@@ -120,13 +109,14 @@ public class AppearanceHelper {
         surfaceData.clear();
         surfaces.clear();
         rings.clear();
+        surfaceDataIdCache.clear();
     }
 
     private static class AppearanceCollector extends ObjectWalker {
         private final Map<VisitableObject, Context> contexts = new IdentityHashMap<>();
 
-        Collection<Context> collect(AbstractFeature feature) {
-            feature.accept(this);
+        Collection<Context> collect(VisitableObject object) {
+            object.accept(this);
             return contexts.values();
         }
 
@@ -226,9 +216,9 @@ public class AppearanceHelper {
         private void addMapping(GeometryReference reference, TexCoordList texCoordList, ParameterizedTexture target) {
             if (texCoordList.isSetTextureCoordinates()) {
                 for (TextureCoordinates textureCoordinates : texCoordList.getTextureCoordinates()) {
-                    GMLObject source = textureCoordinates.getRing().isSetReferencedObject() ?
-                            textureCoordinates.getRing().getReferencedObject() :
-                            reference.getReferencedObject();
+                    GMLObject source = textureCoordinates.getRing().isSetReferencedObject()
+                            ? textureCoordinates.getRing().getReferencedObject()
+                            : reference.getReferencedObject();
 
                     rings.getOrDefault(source, Collections.emptyList()).stream()
                             .filter(this::isValidContext)

@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.postgres;
@@ -59,6 +43,12 @@ public class SpatialOperationHelper implements org.citydb.database.util.SpatialO
     }
 
     @Override
+    public BooleanExpression bbox3d(ScalarExpression leftOperand, ScalarExpression rightOperand) {
+        return Operators.and(bbox(leftOperand, rightOperand),
+                BinaryComparisonOperation.of(cast(leftOperand), "&&&", cast(rightOperand)));
+    }
+
+    @Override
     public BooleanExpression contains(ScalarExpression leftOperand, ScalarExpression rightOperand) {
         return build("st_contains", leftOperand, rightOperand);
     }
@@ -70,7 +60,7 @@ public class SpatialOperationHelper implements org.citydb.database.util.SpatialO
 
     @Override
     public BooleanExpression disjoint(ScalarExpression leftOperand, ScalarExpression rightOperand) {
-        return build("st_disjoint", leftOperand, rightOperand);
+        return build("st_disjoint", leftOperand, rightOperand, false);
     }
 
     @Override
@@ -80,9 +70,9 @@ public class SpatialOperationHelper implements org.citydb.database.util.SpatialO
 
     @Override
     public BooleanExpression intersects(ScalarExpression leftOperand, ScalarExpression rightOperand) {
-        return adapter.hasSFCGALSupport() ?
-                Operators.eq(Function.of("st_3dintersects", cast(leftOperand), cast(rightOperand)), TRUE) :
-                build("st_intersects", leftOperand, rightOperand);
+        return adapter.hasSFCGALSupport()
+                ? Operators.eq(Function.of("st_3dintersects", cast(leftOperand), cast(rightOperand)), TRUE)
+                : build("st_intersects", leftOperand, rightOperand);
     }
 
     @Override
@@ -102,9 +92,9 @@ public class SpatialOperationHelper implements org.citydb.database.util.SpatialO
 
     @Override
     public BooleanExpression dWithin(ScalarExpression leftOperand, ScalarExpression rightOperand, ScalarExpression distance) {
-        return adapter.hasSFCGALSupport() ?
-                Operators.eq(Function.of("st_3ddwithin", cast(leftOperand), cast(rightOperand), distance), TRUE) :
-                build(leftOperand, rightOperand, distance);
+        return adapter.hasSFCGALSupport()
+                ? Operators.eq(Function.of("st_3ddwithin", cast(leftOperand), cast(rightOperand), distance), TRUE)
+                : build(leftOperand, rightOperand, distance);
     }
 
     @Override
@@ -113,20 +103,25 @@ public class SpatialOperationHelper implements org.citydb.database.util.SpatialO
     }
 
     private BooleanExpression build(String operationName, ScalarExpression leftOperand, ScalarExpression rightOperand) {
+        return build(operationName, leftOperand, rightOperand, true);
+    }
+
+    private BooleanExpression build(String operationName, ScalarExpression leftOperand, ScalarExpression rightOperand, boolean useBbox) {
         BooleanExpression expression = Operators.eq(Function.of(operationName,
                 prepare(leftOperand), prepare(rightOperand)), TRUE);
-        return requiresNormalization(leftOperand) || requiresNormalization(rightOperand) ?
-                Operators.and(bbox(leftOperand, rightOperand), expression) :
-                expression;
+        return useBbox
+                && (requiresNormalization(leftOperand) || requiresNormalization(rightOperand))
+                ? Operators.and(bbox(leftOperand, rightOperand), expression)
+                : expression;
     }
 
     private BooleanExpression build(ScalarExpression leftOperand, ScalarExpression rightOperand, ScalarExpression distance) {
         BooleanExpression dWithin = Operators.eq(Function.of("st_dwithin",
                 prepare(leftOperand), prepare(rightOperand), distance), TRUE);
-        return requiresNormalization(leftOperand) || requiresNormalization(rightOperand) ?
-                Operators.and(bbox(leftOperand,
-                        Function.of("st_expand", Function.of("box2d", cast(rightOperand)), distance)), dWithin) :
-                dWithin;
+        return requiresNormalization(leftOperand) || requiresNormalization(rightOperand)
+                ? Operators.and(bbox(leftOperand,
+                Function.of("st_expand", Function.of("box2d", cast(rightOperand)), distance)), dWithin)
+                : dWithin;
     }
 
     private ScalarExpression prepare(ScalarExpression expression) {
@@ -134,16 +129,16 @@ public class SpatialOperationHelper implements org.citydb.database.util.SpatialO
     }
 
     private ScalarExpression cast(ScalarExpression expression) {
-        return expression instanceof Placeholder ?
-                Cast.of(expression, "geometry") :
-                expression;
+        return expression instanceof Placeholder
+                ? Cast.of(expression, "geometry")
+                : expression;
     }
 
     private ScalarExpression normalize(ScalarExpression expression) {
         if (requiresNormalization(expression)) {
-            return adapter.getDatabaseMetadata().getVersion().compareTo(Version.of(5, 1, 1)) < 0 ?
-                    Function.of("st_forcecollection", expression) :
-                    Function.of("citydb_pkg.normalize_polyhedral", expression);
+            return adapter.getDatabaseMetadata().getVersion().compareTo(Version.of(5, 1, 1)) < 0
+                    ? Function.of("st_forcecollection", expression)
+                    : Function.of("citydb_pkg.normalize_polyhedral", expression);
         } else {
             return expression;
         }

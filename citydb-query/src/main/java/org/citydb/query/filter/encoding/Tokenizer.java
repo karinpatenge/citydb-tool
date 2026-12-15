@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.filter.encoding;
@@ -27,6 +11,7 @@ import java.io.StringReader;
 import java.util.*;
 
 public class Tokenizer {
+    private static final String ESCAPED_CHARACTERS = "'\\abtnvfr";
     private final List<Token> tokens = new ArrayList<>();
     private final Deque<Integer> states = new ArrayDeque<>();
     private int index;
@@ -96,9 +81,9 @@ public class Tokenizer {
     }
 
     private Token getToken(int index) {
-        return index >= 0 && index < tokens.size() ?
-                tokens.get(index) :
-                Token.EOF;
+        return index >= 0 && index < tokens.size()
+                ? tokens.get(index)
+                : Token.EOF;
     }
 
     private int indexOf(Token token) {
@@ -112,7 +97,7 @@ public class Tokenizer {
     }
 
     private Tokenizer initialize(String text) throws FilterParseException {
-        StreamTokenizer tokenizer = createTokenizer(text);
+        StreamTokenizer tokenizer = createTokenizer(normalizeQuotes(text));
         Token token;
         while ((token = nextToken(tokenizer)) != Token.EOF) {
             TextToken type = token.getType();
@@ -127,8 +112,9 @@ public class Tokenizer {
             } else if (token.getType() == TextToken.DATE
                     || token.getType() == TextToken.TIMESTAMP) {
                 token = rewriteTimeInstant(token, tokenizer);
-            } else if (TextToken.GEOMETRIES.contains(token.getType())
-                    && token.getType() != TextToken.BBOX) {
+            } else if (TextToken.GEOMETRY_TYPES.contains(token.getType())
+                    && token.getType() != TextToken.BBOX
+                    && token.getType() != TextToken.GEOMETRYCOLLECTION) {
                 token = rewriteGeometry(token, tokenizer);
             } else if (token.getType() == TextToken.DOUBLE_QUOTE) {
                 token = rewriteTypeCast(token, tokenizer);
@@ -140,6 +126,35 @@ public class Tokenizer {
         }
 
         return this;
+    }
+
+    private String normalizeQuotes(String text) {
+        StringBuilder normalized = new StringBuilder(text.length());
+        boolean inString = false;
+
+        for (int i = 0; i < text.length(); i++) {
+            char character = text.charAt(i);
+            if (!inString) {
+                normalized.append(character);
+                inString = character == '\'';
+            } else if (character == '\\') {
+                if (i + 1 < text.length() && isEscapedCharacter(text.charAt(i + 1))) {
+                    normalized.append(character).append(text.charAt(++i));
+                } else {
+                    normalized.append("\\\\");
+                }
+            } else if (character != '\'') {
+                normalized.append(character);
+            } else if (i + 1 < text.length() && text.charAt(i + 1) == '\'') {
+                normalized.append("\\'");
+                i++;
+            } else {
+                normalized.append(character);
+                inString = false;
+            }
+        }
+
+        return normalized.toString();
     }
 
     private Token rewriteLessThan(Token token, StreamTokenizer tokenizer) throws FilterParseException {
@@ -217,8 +232,7 @@ public class Tokenizer {
     private Token rewriteGeometry(Token token, StreamTokenizer tokenizer) throws FilterParseException {
         StringBuilder wkt = new StringBuilder(token.getValue());
         if (lookAhead(tokenizer).getValue().equalsIgnoreCase("EMPTY")) {
-            nextToken(tokenizer);
-            return Token.of(token.getType(), wkt.append(" EMPTY").toString());
+            throw new FilterParseException("Empty geometries are not supported as literals.");
         } else {
             if (lookAhead(tokenizer).getValue().equalsIgnoreCase("Z")
                     || lookAhead(tokenizer).getValue().equalsIgnoreCase("M")
@@ -288,16 +302,20 @@ public class Tokenizer {
         }
     }
 
+    private boolean isEscapedCharacter(char character) {
+        return ESCAPED_CHARACTERS.indexOf(character) != -1;
+    }
+
     private Token nextToken(StreamTokenizer tokenizer) throws FilterParseException {
         try {
             int token = tokenizer.nextToken();
             if (token != StreamTokenizer.TT_EOF) {
-                TextToken textToken = tokenizer.ttype == StreamTokenizer.TT_WORD ?
-                        TextToken.of(tokenizer.sval, TextToken.IDENTIFIER) :
-                        TextToken.of(String.valueOf((char) token), TextToken.IDENTIFIER);
-                String value = tokenizer.sval != null ?
-                        tokenizer.sval :
-                        textToken.value();
+                TextToken textToken = tokenizer.ttype == StreamTokenizer.TT_WORD
+                        ? TextToken.of(tokenizer.sval, TextToken.IDENTIFIER)
+                        : TextToken.of(String.valueOf((char) token), TextToken.IDENTIFIER);
+                String value = tokenizer.sval != null
+                        ? tokenizer.sval
+                        : textToken.value();
 
                 return Token.of(textToken, value);
             } else {

@@ -1,38 +1,21 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.appearance;
 
-import org.citydb.model.common.Matrix2x2;
-import org.citydb.model.common.Name;
-import org.citydb.model.common.Namespaces;
-import org.citydb.model.common.Visitor;
+import org.citydb.model.common.*;
 import org.citydb.model.geometry.Point;
 import org.citydb.model.geometry.Surface;
+import org.citydb.model.util.CopySession;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
-public class GeoreferencedTexture extends Texture<GeoreferencedTexture> {
+public final class GeoreferencedTexture extends Texture<GeoreferencedTexture> {
     private Point referencePoint;
     private Matrix2x2 orientation;
     private List<Surface<?>> targets;
@@ -98,6 +81,34 @@ public class GeoreferencedTexture extends Texture<GeoreferencedTexture> {
         }
 
         return this;
+    }
+
+    @Override
+    public void removeTargetsIf(Predicate<? super Surface<?>> filter) {
+        if (targets != null) {
+            targets.removeIf(filter);
+        }
+    }
+
+    @Override
+    protected GeoreferencedTexture createClone(CopySession session) {
+        return new GeoreferencedTexture();
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        GeoreferencedTexture texture = (GeoreferencedTexture) clone;
+        super.copyPropertiesTo(texture, session);
+
+        texture.referencePoint = texture.asChild(copy(referencePoint, session));
+        texture.orientation = orientation != null ? orientation.copy() : null;
+
+        if (targets != null) {
+            texture.targets = new ArrayList<>(targets.size());
+            for (Surface<?> target : targets) {
+                texture.targets.add(copy(target, session));
+            }
+        }
     }
 
     @Override

@@ -1,37 +1,25 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io;
 
-import org.apache.tika.config.TikaConfig;
-import org.apache.tika.exception.TikaException;
+import org.apache.tika.config.loader.TikaLoader;
+import org.apache.tika.detect.Detector;
+import org.apache.tika.exception.TikaConfigException;
 import org.apache.tika.io.TikaInputStream;
 import org.apache.tika.metadata.Metadata;
 import org.apache.tika.metadata.TikaCoreProperties;
 import org.apache.tika.mime.MediaType;
+import org.apache.tika.parser.ParseContext;
 import org.citydb.core.file.InputFile;
 import org.citydb.core.file.input.GZipInputFile;
 import org.citydb.core.file.input.RegularInputFile;
 import org.citydb.core.file.input.ZipInputFile;
 import org.citydb.io.util.MediaTypes;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
@@ -39,16 +27,18 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Stream;
 import java.util.zip.GZIPInputStream;
 
 public class InputFiles {
+    private static final Logger logger = LoggerFactory.getLogger(InputFiles.class);
+    private static final Pattern PATH_ELEMENT_PATTERN = Pattern.compile("[^*?{}!\\[\\]]+");
     private final Collection<String> pathsOrGlobPatterns;
-    private final TikaConfig tikaConfig;
+    private final Detector detector;
     private final Set<String> extensions = new HashSet<>();
     private final Set<MediaType> mediaTypes = new HashSet<>();
     private Path baseDirectory = Path.of(".").toAbsolutePath().normalize();
@@ -57,8 +47,8 @@ public class InputFiles {
     private InputFiles(Collection<String> pathsOrGlobPatterns) throws IOException {
         this.pathsOrGlobPatterns = pathsOrGlobPatterns;
         try {
-            tikaConfig = new TikaConfig();
-        } catch (TikaException e) {
+            detector = TikaLoader.loadDefault(Thread.currentThread().getContextClassLoader()).loadDetectors();
+        } catch (TikaConfigException e) {
             throw new IOException("Failed to initialize media type detection.", e);
         }
     }
@@ -120,9 +110,9 @@ public class InputFiles {
 
     public List<InputFile> find() throws IOException {
         List<InputFile> inputFiles = new ArrayList<>();
-        String defaultPattern = !extensions.isEmpty() ?
-                "regex:(?i).*\\.((" + String.join(")|(", extensions) + ")|(zip)|(gz)|(gzip))$" :
-                "regex:.*";
+        String defaultPattern = !extensions.isEmpty()
+                ? "regex:(?i).*\\.((" + String.join(")|(", extensions) + ")|(zip)|(gz)|(gzip))$"
+                : "regex:.*";
 
         for (String pathOrGlobPattern : pathsOrGlobPatterns) {
             LinkedList<String> elements = parse(pathOrGlobPattern);
@@ -132,19 +122,40 @@ public class InputFiles {
                 detect(path, inputFiles, defaultPattern, true);
             } else {
                 // construct a pattern from the path and the truncated elements
-                String pattern = !elements.isEmpty() ?
-                        ("glob:" + path.toAbsolutePath().normalize() + File.separator +
-                                String.join(File.separator, elements)).replace("\\", "\\\\") :
-                        defaultPattern;
+                String pattern = !elements.isEmpty()
+                        ? ("glob:" + path.toAbsolutePath().normalize() + File.separator +
+                        String.join(File.separator, elements)).replace("\\", "\\\\")
+                        : defaultPattern;
 
                 // find files matching the pattern
                 PathMatcher matcher = FileSystems.getDefault().getPathMatcher(pattern);
-                try (Stream<Path> stream = Files.walk(path, FileVisitOption.FOLLOW_LINKS)) {
-                    stream.filter(Files::isRegularFile)
-                            .filter(p -> matcher.matches(p.toAbsolutePath().normalize()))
-                            .filter(p -> filter == null || filter.test(p))
-                            .forEach(p -> detect(p, inputFiles, defaultPattern, false));
-                }
+                Files.walkFileTree(path, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Integer.MAX_VALUE,
+                        new SimpleFileVisitor<>() {
+                            @Override
+                            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                                if (attrs.isRegularFile()
+                                        && matcher.matches(file.toAbsolutePath().normalize())
+                                        && (filter == null || filter.test(file))) {
+                                    if (Files.isReadable(file)) {
+                                        detect(file, inputFiles, defaultPattern, false);
+                                    } else {
+                                        logger.warn("Skipping {} (not readable).", file);
+                                    }
+                                }
+
+                                return FileVisitResult.CONTINUE;
+                            }
+
+                            @Override
+                            public FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
+                                if (file.equals(path)) {
+                                    throw e;
+                                }
+
+                                logger.warn("Skipping {} ({}).", file, e.getClass().getName());
+                                return FileVisitResult.CONTINUE;
+                            }
+                        });
             }
         }
 
@@ -152,7 +163,7 @@ public class InputFiles {
     }
 
     private LinkedList<String> parse(String file) {
-        Matcher matcher = Pattern.compile("[^*?{}!\\[\\]]+").matcher("");
+        Matcher matcher = PATH_ELEMENT_PATTERN.matcher("");
         LinkedList<String> elements = new LinkedList<>();
         Path path = null;
 
@@ -182,9 +193,9 @@ public class InputFiles {
         } while (path == null && !file.isEmpty());
 
         // resolve path against the base directory
-        path = path == null ?
-                baseDirectory :
-                baseDirectory.resolve(path);
+        path = path == null
+                ? baseDirectory
+                : baseDirectory.resolve(path);
 
         elements.addFirst(path.toAbsolutePath().toString());
         return elements;
@@ -203,18 +214,23 @@ public class InputFiles {
 
     private void processZip(Path file, List<InputFile> inputFiles, String pattern) {
         URI uri = URI.create("jar:" + file.toAbsolutePath().toUri());
-        try (FileSystem fileSystem = FileSystems.newFileSystem(uri, Collections.emptyMap());
-             Stream<Path> stream = Files.walk(fileSystem.getPath("/"))) {
+        try (FileSystem fileSystem = FileSystems.newFileSystem(uri, Collections.emptyMap())) {
             PathMatcher matcher = fileSystem.getPathMatcher(pattern);
-            stream.filter(Files::isRegularFile)
-                    .filter(p -> matcher.matches(p.toAbsolutePath().normalize()))
-                    .filter(p -> filter == null || filter.test(p))
-                    .forEach(p -> {
-                        MediaType mediaType = getMediaType(p);
+            Files.walkFileTree(fileSystem.getPath("/"), new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult visitFile(Path contentFile, BasicFileAttributes attrs) {
+                    if (attrs.isRegularFile()
+                            && matcher.matches(contentFile.toAbsolutePath().normalize())
+                            && (filter == null || filter.test(contentFile))) {
+                        MediaType mediaType = getMediaType(contentFile);
                         if (isSupportedMediaType(mediaType)) {
-                            inputFiles.add(new ZipInputFile(p.toString(), file, uri, mediaType));
+                            inputFiles.add(new ZipInputFile(contentFile.toString(), file, uri, mediaType));
                         }
-                    });
+                    }
+
+                    return FileVisitResult.CONTINUE;
+                }
+            });
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to open ZIP file " + file + ".", e);
         }
@@ -253,7 +269,7 @@ public class InputFiles {
         try {
             Metadata metadata = new Metadata();
             metadata.set(TikaCoreProperties.RESOURCE_NAME_KEY, fileName);
-            return tikaConfig.getDetector().detect(input, metadata);
+            return detector.detect(input, metadata, new ParseContext());
         } catch (IOException e) {
             return MediaType.EMPTY;
         }

@@ -1,28 +1,10 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.util.tiling.options;
 
-import com.alibaba.fastjson2.annotation.JSONField;
-import com.alibaba.fastjson2.annotation.JSONType;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.geometry.GeometryException;
 import org.citydb.database.srs.SpatialReference;
@@ -36,15 +18,17 @@ import org.citydb.model.geometry.Point;
 import org.citydb.util.tiling.TileMatrix;
 import org.citydb.util.tiling.TilingException;
 import org.citydb.util.tiling.TilingScheme;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 import java.sql.SQLException;
 import java.util.Optional;
 
-@JSONType(typeName = "Dimension")
 public class DimensionScheme extends TilingScheme {
     private Dimension width;
     private Dimension height;
-    @JSONField(serializeUsing = PointWriter.class, deserializeUsing = PointReader.class)
+    @JsonSerialize(using = PointWriter.class)
+    @JsonDeserialize(using = PointReader.class)
     private Point gridPoint;
 
     public static DimensionScheme of(double width, double height) {
@@ -113,11 +97,11 @@ public class DimensionScheme extends TilingScheme {
         double gridX, gridY;
         if (gridPoint != null) {
             try {
-                SpatialReference reference = adapter.getGeometryAdapter().getSpatialReference(gridPoint)
+                SpatialReference reference = adapter.getGeometryAdapter().getSrsHelper().getSpatialReference(gridPoint)
                         .orElse(adapter.getDatabaseMetadata().getSpatialReference());
-                Point point = reference.getSRID() != adapter.getDatabaseMetadata().getSpatialReference().getSRID() ?
-                        adapter.getGeometryAdapter().transform(gridPoint) :
-                        gridPoint;
+                Point point = reference.getSRID() != adapter.getDatabaseMetadata().getSpatialReference().getSRID()
+                        ? adapter.getGeometryAdapter().transform(gridPoint)
+                        : gridPoint;
                 gridX = point.getCoordinate().getX();
                 gridY = point.getCoordinate().getY();
             } catch (GeometryException | SrsException | SQLException e) {
@@ -138,8 +122,8 @@ public class DimensionScheme extends TilingScheme {
     }
 
     private double getNearestNeighbor(double gridValue, double candidate, double offset) {
-        return gridValue >= candidate ?
-                gridValue - Math.ceil((gridValue - candidate) / offset) * offset :
-                gridValue + Math.floor((candidate - gridValue) / offset) * offset;
+        return gridValue >= candidate
+                ? gridValue - Math.ceil((gridValue - candidate) / offset) * offset
+                : gridValue + Math.floor((candidate - gridValue) / offset) * offset;
     }
 }

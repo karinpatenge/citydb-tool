@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.importer;
@@ -24,48 +8,54 @@ package org.citydb.operation.importer;
 import org.citydb.core.cache.PersistentMapStore;
 import org.citydb.core.concurrent.CountLatch;
 import org.citydb.core.concurrent.ExecutorHelper;
+import org.citydb.core.function.CheckedConsumer;
+import org.citydb.core.function.CheckedSupplier;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.model.feature.Feature;
 import org.citydb.model.feature.FeatureDescriptor;
+import org.citydb.model.property.Property;
+import org.citydb.model.property.PropertyDescriptor;
+import org.citydb.operation.importer.reference.CacheType;
 import org.citydb.operation.importer.reference.ReferenceManager;
 import org.citydb.operation.importer.util.ImportLogger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Set;
+import java.sql.Connection;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 
-public class Importer {
+public class Importer implements AutoCloseable {
     private final Logger logger = LoggerFactory.getLogger(Importer.class);
-    private ExecutorService service;
+    private ThreadPoolExecutor service;
     private PersistentMapStore store;
     private ReferenceManager referenceManager;
     private ThreadLocal<ImportHelper> contexts;
     private Set<ImportHelper> helpers;
     private ImportLogger importLogger;
+    private Connection connection;
     private CountLatch countLatch;
     private Throwable exception;
-    private TransactionMode transactionMode = TransactionMode.AUTO_COMMIT;
+    private TransactionMode transactionMode = TransactionMode.COMMIT_BATCHES;
 
     private volatile State state = State.SESSION_NOT_STARTED;
     private volatile boolean shouldRun;
 
     public enum TransactionMode {
-        AUTO_COMMIT,
-        AUTO_ROLLBACK,
-        NO_COMMIT
+        COMMIT_BATCHES,
+        COMMIT_SESSION,
+        ROLLBACK
     }
 
     public enum State {
         SESSION_NOT_STARTED,
         SESSION_STARTED,
-        SESSION_COMMITTED,
-        SESSION_ABORTED
+        SESSION_COMPLETED,
+        SESSION_ABORTED,
+        CLOSED
     }
 
     private Importer() {
@@ -93,6 +83,19 @@ public class Importer {
         return this;
     }
 
+    public Optional<Connection> getConnection() {
+        return Optional.ofNullable(connection);
+    }
+
+    public Importer setConnection(Connection connection) {
+        if (state == State.SESSION_STARTED) {
+            throw new IllegalStateException("Illegal to set the connection during a session.");
+        }
+
+        this.connection = connection;
+        return this;
+    }
+
     public State getState() {
         return state;
     }
@@ -104,56 +107,82 @@ public class Importer {
     public Importer startSession(DatabaseAdapter adapter, ImportOptions options) throws ImportException {
         if (state == State.SESSION_STARTED) {
             return this;
+        } else if (state == State.CLOSED) {
+            throw new ImportException("Illegal to start a session after the importer has been closed.");
         }
 
         Objects.requireNonNull(adapter, "The database adapter must not be null.");
         Objects.requireNonNull(options, "The import options must not be null.");
 
         try {
-            store = PersistentMapStore.builder()
-                    .tempDirectory(options.getTempDirectory().orElse(null))
-                    .build();
-            logger.debug("Initialized cache for resolving references at {}.", store.getBackingFile());
+            if (store == null) {
+                store = PersistentMapStore.builder()
+                        .tempDirectory(options.getTempDirectory().orElse(null))
+                        .build();
+                logger.debug("Initialized cache for resolving references at {}.", store.getBackingFile());
+            } else {
+                store.clear();
+            }
         } catch (IOException e) {
             throw new ImportException("Failed to initialize local cache.", e);
         }
 
-        try {
-            referenceManager = ReferenceManager.newInstance(adapter, store, options);
-            helpers = ConcurrentHashMap.newKeySet();
-            service = ExecutorHelper.newFixedAndBlockingThreadPool(options.getNumberOfThreads() > 0 ?
-                    options.getNumberOfThreads() :
-                    Math.max(2, Runtime.getRuntime().availableProcessors()));
+        exception = null;
+        referenceManager = ReferenceManager.newInstance(adapter, store, options, connection);
+        updateService(connection != null
+                ? 1
+                : options.getNumberOfThreads() > 0
+                ? options.getNumberOfThreads()
+                : Math.max(2, Runtime.getRuntime().availableProcessors()));
 
-            countLatch = new CountLatch();
-            contexts = ThreadLocal.withInitial(() -> {
-                try {
-                    ImportHelper helper = new ImportHelper(adapter, options, referenceManager, store,
-                            importLogger, transactionMode);
-                    helpers.add(helper);
-                    return helper;
-                } catch (Exception e) {
-                    shouldRun = false;
-                    throw new RuntimeException(e);
-                }
-            });
+        helpers = ConcurrentHashMap.newKeySet();
+        countLatch = new CountLatch();
+        contexts = ThreadLocal.withInitial(() -> {
+            try {
+                ImportHelper helper = new ImportHelper(adapter, options, referenceManager, store,
+                        importLogger, connection, transactionMode);
+                helpers.add(helper);
+                return helper;
+            } catch (Exception e) {
+                shouldRun = false;
+                throw new RuntimeException("Failed to start import session.", e);
+            }
+        });
 
-            state = State.SESSION_STARTED;
-            shouldRun = true;
-            return this;
-        } catch (Exception e) {
-            throw new ImportException("Failed to start import session.", e);
-        }
+        state = State.SESSION_STARTED;
+        shouldRun = true;
+        return this;
     }
 
     public CompletableFuture<FeatureDescriptor> importFeature(Feature feature) {
-        CompletableFuture<FeatureDescriptor> result = new CompletableFuture<>();
+        return doImport(() -> contexts.get().importFeature(feature));
+    }
+
+    public CompletableFuture<PropertyDescriptor> importProperty(Property<?> property, long featureId) {
+        return doImport(() -> contexts.get().importProperty(property, featureId));
+    }
+
+    public CompletableFuture<List<PropertyDescriptor>> importProperties(List<PropertyImport> imports) {
+        return doImport(() -> contexts.get().importProperties(List.copyOf(imports)));
+    }
+
+    public Importer registerTargets(CacheType type, Map<String, Long> targets) throws ImportException {
+        if (state != State.SESSION_STARTED) {
+            throw new ImportException("Illegal to register reference targets outside a session.");
+        }
+
+        referenceManager.storeTargets(type, targets);
+        return this;
+    }
+
+    private <T> CompletableFuture<T> doImport(CheckedSupplier<T, Throwable> supplier) {
+        CompletableFuture<T> result = new CompletableFuture<>();
         if (shouldRun) {
             if (state == State.SESSION_STARTED) {
                 countLatch.increment();
                 service.execute(() -> {
                     try {
-                        result.complete(contexts.get().importFeature(feature));
+                        result.complete(supplier.get());
                     } catch (Throwable e) {
                         shouldRun = false;
                         result.completeExceptionally(e);
@@ -171,37 +200,38 @@ public class Importer {
         return result;
     }
 
-    public void commitSession() throws ImportException {
-        if (state == State.SESSION_NOT_STARTED
-                || state == State.SESSION_COMMITTED
-                || state == State.SESSION_ABORTED) {
+    public void flush() throws ImportException {
+        if (state != State.SESSION_STARTED) {
             return;
-        } else if (transactionMode == TransactionMode.AUTO_ROLLBACK) {
-            throw new ImportException("Illegal to commit a session in auto-rollback mode.");
         }
 
         try {
-            state = State.SESSION_COMMITTED;
-            countLatch.await();
+            execute(helper -> helper.executeBatch(true, false));
+        } catch (Throwable e) {
+            shouldRun = false;
+            throw new ImportException("Failed to flush import session.", e);
+        }
+    }
 
-            for (ImportHelper helper : helpers) {
-                countLatch.increment();
-                service.execute(() -> {
-                    try {
-                        helper.executeBatch(true, true);
-                        helper.close();
-                    } catch (Throwable e) {
-                        exception = e;
-                    } finally {
-                        countLatch.decrement();
-                    }
-                });
-            }
+    public void completeSession() throws ImportException {
+        if (state != State.SESSION_STARTED) {
+            return;
+        } else if (connection == null && transactionMode == TransactionMode.ROLLBACK) {
+            throw new ImportException("Illegal to complete a session in rollback mode.");
+        }
 
-            countLatch.await();
-            if (exception != null) {
-                throw exception;
-            }
+        countLatch.await();
+        if (!shouldRun) {
+            abortSession();
+            throw new ImportException("Failed to complete import session because an import has failed.");
+        }
+
+        try {
+            state = State.SESSION_COMPLETED;
+            execute(helper -> {
+                helper.executeBatch(true, connection == null);
+                helper.close();
+            });
 
             try {
                 referenceManager.resolveReferences();
@@ -210,38 +240,103 @@ public class Importer {
             }
         } catch (Throwable e) {
             shouldRun = false;
-            throw new ImportException("Failed to commit import session.", e);
+            closeHelpers();
+            throw new ImportException("Failed to complete import session.", e);
         } finally {
-            close();
+            endSession();
         }
     }
 
     public void abortSession() throws ImportException {
-        if (state == State.SESSION_NOT_STARTED
-                || state == State.SESSION_COMMITTED
-                || state == State.SESSION_ABORTED) {
+        if (state != State.SESSION_STARTED) {
             return;
         }
 
         try {
             state = State.SESSION_ABORTED;
             countLatch.await();
-
-            for (ImportHelper helper : helpers) {
-                helper.close();
-            }
-
+            closeHelpers();
             referenceManager.close();
         } catch (Exception e) {
             shouldRun = false;
             throw new ImportException("Failed to abort import session.", e);
         } finally {
-            close();
+            endSession();
         }
     }
 
-    private void close() {
-        service.shutdown();
-        store.close();
+    @Override
+    public void close() throws ImportException {
+        if (state == State.CLOSED) {
+            return;
+        }
+
+        try {
+            abortSession();
+        } finally {
+            state = State.CLOSED;
+            if (service != null) {
+                service.shutdown();
+            }
+
+            if (store != null) {
+                store.close();
+            }
+        }
+    }
+
+    private void execute(CheckedConsumer<ImportHelper, Throwable> action) throws Throwable {
+        countLatch.await();
+        for (ImportHelper helper : helpers) {
+            countLatch.increment();
+            service.execute(() -> {
+                try {
+                    action.accept(helper);
+                } catch (Throwable e) {
+                    exception = e;
+                } finally {
+                    countLatch.decrement();
+                }
+            });
+        }
+
+        countLatch.await();
+        if (exception != null) {
+            throw exception;
+        }
+    }
+
+    private void closeHelpers() {
+        for (ImportHelper helper : helpers) {
+            try {
+                helper.close();
+            } catch (Exception e) {
+                //
+            }
+        }
+    }
+
+    private void updateService(int threads) {
+        if (service != null && service.getMaximumPoolSize() != threads) {
+            service.shutdown();
+            service = null;
+        }
+
+        if (service == null) {
+            service = ExecutorHelper.newFixedAndBlockingThreadPool(threads);
+        }
+    }
+
+    private void endSession() {
+        try {
+            referenceManager.close();
+        } catch (ImportException e) {
+            //
+        } finally {
+            referenceManager = null;
+            helpers = null;
+            contexts = null;
+            store.clear();
+        }
     }
 }

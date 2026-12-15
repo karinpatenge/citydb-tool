@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.importer.feature;
@@ -32,6 +16,7 @@ import org.citydb.operation.importer.common.DatabaseImporter;
 import org.citydb.operation.importer.options.CreationDateMode;
 import org.citydb.operation.importer.property.*;
 import org.citydb.operation.importer.reference.CacheType;
+import org.citydb.operation.importer.util.Lifespan;
 
 import java.sql.SQLException;
 import java.sql.Types;
@@ -68,6 +53,7 @@ public class FeatureImporter extends DatabaseImporter {
         int objectClassId = schemaMapping.getFeatureType(feature.getFeatureType()).getId();
         String objectId = feature.getObjectId().orElse(null);
         OffsetDateTime importTime = getImportTime();
+        Lifespan inheritedLifespan = getInheritedLifespan();
 
         stmt.setLong(1, featureId);
         stmt.setInt(2, objectClassId);
@@ -80,19 +66,28 @@ public class FeatureImporter extends DatabaseImporter {
         setStringOrNull(9, feature.getReasonForUpdate().orElse(reasonForUpdate));
         setStringOrNull(10, feature.getLineage().orElse(lineage));
 
+        Lifespan lifespan = isContained(feature) ? inheritedLifespan : Lifespan.NONE;
         OffsetDateTime creationDate = switch (creationDateMode) {
             case OVERWRITE_WITH_FIXED -> this.creationDate != null ? this.creationDate : importTime;
             case OVERWRITE_WITH_NOW -> importTime;
-            default -> feature.getCreationDate().orElse(importTime);
+            default -> feature.getCreationDate()
+                    .orElse(lifespan.getCreationDate().orElse(importTime));
         };
 
+        OffsetDateTime terminationDate = feature.getTerminationDate()
+                .map(value -> lifespan.getTerminationDate()
+                        .filter(inheritedValue -> inheritedValue.isBefore(value))
+                        .orElse(value))
+                .orElse(lifespan.getTerminationDate().orElse(null));
+
         stmt.setObject(11, creationDate, Types.TIMESTAMP_WITH_TIMEZONE);
-        setTimestampOrNull(12, feature.getTerminationDate().orElse(null));
+        setTimestampOrNull(12, terminationDate);
         setTimestampOrNull(13, feature.getValidFrom().orElse(null));
         setTimestampOrNull(14, feature.getValidTo().orElse(null));
 
         addBatch();
         cacheTarget(CacheType.FEATURE, objectId, featureId);
+        setInheritedLifespan(Lifespan.of(creationDate, terminationDate));
 
         if (feature.hasAttributes()) {
             for (Attribute attribute : feature.getAttributes().getAll()) {
@@ -130,8 +125,17 @@ public class FeatureImporter extends DatabaseImporter {
             }
         }
 
+        setInheritedLifespan(inheritedLifespan);
         FeatureDescriptor descriptor = FeatureDescriptor.of(featureId, objectClassId);
         feature.setDescriptor(descriptor);
         return descriptor;
+    }
+
+    private boolean isContained(Feature feature) {
+        return feature.getParent()
+                .filter(FeatureProperty.class::isInstance)
+                .map(FeatureProperty.class::cast)
+                .filter(property -> property.getRelationType() == RelationType.CONTAINS)
+                .isPresent();
     }
 }

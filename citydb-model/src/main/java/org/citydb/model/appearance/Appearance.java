@@ -1,32 +1,17 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.appearance;
 
 import org.citydb.model.common.*;
+import org.citydb.model.util.CopySession;
 
 import java.util.List;
 import java.util.Optional;
 
-public class Appearance extends Child implements Identifiable, Visitable, Describable<AppearanceDescriptor> {
+public final class Appearance extends Child implements Identifiable, Visitable, Describable<AppearanceDescriptor> {
     private String objectId;
     private String identifier;
     private String identifierCodeSpace;
@@ -125,6 +110,22 @@ public class Appearance extends Child implements Identifiable, Visitable, Descri
     public Appearance setDescriptor(AppearanceDescriptor descriptor) {
         this.descriptor = descriptor;
         return this;
+    }
+
+    @Override
+    protected Appearance createClone(CopySession session) {
+        return new Appearance();
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        Appearance appearance = (Appearance) clone;
+        appearance.objectId = objectId;
+        appearance.identifier = identifier;
+        appearance.identifierCodeSpace = identifierCodeSpace;
+        appearance.theme = theme;
+        appearance.surfaceData = copy(surfaceData, appearance, session);
+        appearance.descriptor = descriptor != null ? descriptor.copy() : null;
     }
 
     @Override

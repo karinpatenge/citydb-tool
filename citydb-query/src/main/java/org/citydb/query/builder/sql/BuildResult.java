@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.builder.sql;
@@ -32,11 +16,11 @@ import org.citydb.sqlbuilder.common.Expression;
 import org.citydb.sqlbuilder.literal.Placeholder;
 import org.citydb.sqlbuilder.literal.ScalarExpression;
 import org.citydb.sqlbuilder.operation.BooleanExpression;
+import org.citydb.sqlbuilder.operation.NumericExpression;
 import org.citydb.sqlbuilder.operation.Operators;
 
 import java.util.*;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 public class BuildResult {
     private final PropertyRef propertyRef;
@@ -44,21 +28,30 @@ public class BuildResult {
     private Expression expression;
     private Type type;
     private List<BooleanExpression> predicates;
+    private List<Expression> operands;
 
-    private BuildResult(PropertyRef propertyRef, Expression expression, Type type, List<BooleanExpression> predicates) {
+    private BuildResult(PropertyRef propertyRef, Expression expression, Type type) {
         this.propertyRef = propertyRef;
         this.expression = expression;
         this.type = type;
-        this.predicates = predicates;
     }
 
     static BuildResult of(Expression expression, Type type, List<BuildResult> operands) {
-        return new BuildResult(null, expression, type, operands != null ?
-                operands.stream()
-                        .map(BuildResult::getAndResetPredicates)
-                        .flatMap(Collection::stream)
-                        .toList() :
-                null);
+        BuildResult result = new BuildResult(null, expression, type);
+
+        if (operands != null) {
+            result.predicates = new ArrayList<>(operands.size());
+            result.operands = new ArrayList<>(operands.size());
+
+            for (BuildResult operand : operands) {
+                result.predicates.addAll(operand.getAndResetPredicates());
+                if (operand.isSetExpression()) {
+                    result.operands.add(operand.getExpression());
+                }
+            }
+        }
+
+        return result;
     }
 
     static BuildResult of(Expression expression, Type type, BuildResult... operands) {
@@ -66,7 +59,7 @@ public class BuildResult {
     }
 
     static BuildResult of(Expression expression, Type type) {
-        return new BuildResult(null, expression, type, null);
+        return new BuildResult(null, expression, type);
     }
 
     static BuildResult of(BooleanExpression expression, List<BuildResult> operands) {
@@ -82,7 +75,7 @@ public class BuildResult {
     }
 
     static BuildResult of(PropertyRef propertyRef) {
-        return new BuildResult(propertyRef, null, Type.UNDEFINED, null);
+        return new BuildResult(propertyRef, null, Type.UNDEFINED);
     }
 
     boolean isSetPropertyRef() {
@@ -101,6 +94,10 @@ public class BuildResult {
         return expression;
     }
 
+    List<Expression> getOperands() {
+        return operands != null ? operands : Collections.emptyList();
+    }
+
     Type getType() {
         return type != null ? type : Type.UNDEFINED;
     }
@@ -111,11 +108,8 @@ public class BuildResult {
 
     void requireType(EnumSet<Type> types, Supplier<String> message) throws QueryBuildException {
         if (type == Type.UNDEFINED && !types.contains(Type.UNDEFINED)) {
-            String hint = types.stream()
-                    .map(type -> "'" + type + "'")
-                    .collect(Collectors.joining(", "));
-            throw new QueryBuildException("Found untyped attribute '" + getName() + "' but expected a " +
-                    hint + ". Use explicit type casts.");
+            throw new QueryBuildException("'" + getName() + "' has no value. Use a nested property or a type cast " +
+                    "for generic attributes.");
         } else if (!types.contains(type)) {
             throw new QueryBuildException(message.get());
         }
@@ -208,9 +202,15 @@ public class BuildResult {
             throw new QueryBuildException("Failed to build '" + getName() + "' as boolean expression.");
         }
 
-        return predicates == null || predicates.isEmpty() ?
-                predicate :
-                Operators.and(getAndResetPredicates()).add(predicate);
+        return predicates == null || predicates.isEmpty()
+                ? predicate
+                : Operators.and(getAndResetPredicates()).add(predicate);
+    }
+
+    void negate() {
+        if (expression instanceof NumericExpression numericExpression) {
+            expression = Operators.negate(numericExpression);
+        }
     }
 
     private void update(Expression expression, Type type) {
@@ -233,10 +233,10 @@ public class BuildResult {
         }
     }
 
-    private List<BooleanExpression> getAndResetPredicates() {
-        List<BooleanExpression> predicates = this.predicates != null ?
-                this.predicates :
-                Collections.emptyList();
+    List<BooleanExpression> getAndResetPredicates() {
+        List<BooleanExpression> predicates = this.predicates != null
+                ? this.predicates
+                : Collections.emptyList();
         this.predicates = null;
         return predicates;
     }

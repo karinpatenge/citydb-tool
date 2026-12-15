@@ -1,35 +1,19 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.util;
 
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.geometry.GeometryException;
-import org.citydb.model.geometry.Envelope;
-import org.citydb.model.geometry.Geometry;
+import org.citydb.model.geometry.SpatialObject;
 import org.citydb.sqlbuilder.SqlBuildOptions;
 import org.citydb.sqlbuilder.SqlBuilder;
 import org.citydb.sqlbuilder.common.SqlObject;
 import org.citydb.sqlbuilder.function.Function;
 import org.citydb.sqlbuilder.literal.Placeholder;
+import org.citydb.sqlbuilder.literal.StringLiteral;
 import org.citydb.sqlbuilder.query.Select;
 import org.citydb.sqlbuilder.schema.Table;
 import org.citydb.sqlbuilder.schema.WildcardColumn;
@@ -39,6 +23,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 
 public abstract class SqlHelper {
     private final DatabaseAdapter adapter;
@@ -58,64 +43,83 @@ public abstract class SqlHelper {
     public abstract void setStringArrayOrNull(PreparedStatement stmt, int index, Collection<String> values) throws SQLException;
 
     public PreparedStatement prepareStatement(SqlObject statement, Connection connection) throws SQLException {
-        PreparedStatement stmt = connection.prepareStatement(statement.toSql());
-        List<Placeholder> placeholders = statement.getPlaceholders();
-        for (int i = 0; i < placeholders.size(); i++) {
-            int index = i + 1;
-            Object value = placeholders.get(i).getValue()
-                    .orElseThrow(() -> new SQLException("The placeholder at index " + index + " lacks a value."));
-
-            if (value instanceof Boolean booleanValue) {
-                stmt.setInt(index, booleanValue ? 1 : 0);
-            } else if (value instanceof String stringValue) {
-                stmt.setString(index, stringValue);
-            } else if (value instanceof Double doubleValue) {
-                stmt.setDouble(index, doubleValue);
-            } else if (value instanceof Long longValue) {
-                stmt.setLong(index, longValue);
-            } else if (value instanceof Integer intValue) {
-                stmt.setInt(index, intValue);
-            } else if (value instanceof Number number) {
-                stmt.setDouble(index, number.doubleValue());
-            } else if (value instanceof Date date) {
-                stmt.setDate(index, date);
-            } else if (value instanceof Timestamp timestamp) {
-                stmt.setTimestamp(index, timestamp);
-            } else if (value instanceof Geometry<?> geometry) {
-                prepareStatement(index, geometry, stmt);
-            } else if (value instanceof Envelope envelope) {
-                prepareStatement(index, envelope.convertToPolygon(), stmt);
-            } else {
-                throw new SQLException("A placeholder value of type " + value.getClass().getName() +
-                        " is not supported.");
-            }
-        }
-
-        return stmt;
+        return prepareStatement(statement, connection, StatementOptions.defaults());
     }
 
-    private void prepareStatement(int index, Geometry<?> geometry, PreparedStatement stmt) throws SQLException {
+    public PreparedStatement prepareStatement(SqlObject statement, Connection connection, StatementOptions options) throws SQLException {
+        Objects.requireNonNull(options, "The statement options must not be null.");
+        PreparedStatement stmt = connection.prepareStatement(statement.toSql());
+        try {
+            List<Placeholder> placeholders = statement.getPlaceholders();
+            for (int i = 0; i < placeholders.size(); i++) {
+                int index = i + 1;
+                Object value = placeholders.get(i).getValue()
+                        .orElseThrow(() -> new SQLException("The placeholder at index " + index + " lacks a value."));
+
+                switch (value) {
+                    case Boolean booleanValue -> stmt.setInt(index, booleanValue ? 1 : 0);
+                    case String stringValue -> stmt.setString(index, stringValue);
+                    case Double doubleValue -> stmt.setDouble(index, doubleValue);
+                    case Long longValue -> stmt.setLong(index, longValue);
+                    case Integer intValue -> stmt.setInt(index, intValue);
+                    case Number number -> stmt.setDouble(index, number.doubleValue());
+                    case Date date -> stmt.setDate(index, date);
+                    case Timestamp timestamp -> stmt.setTimestamp(index, timestamp);
+                    case SpatialObject object -> prepareStatement(index, object, stmt);
+                    default -> throw new SQLException("A placeholder value of type " + value.getClass().getName() +
+                            " is not supported.");
+                }
+            }
+
+            if (options.getFetchSize().isPresent()) {
+                stmt.setFetchSize(options.getFetchSize().get());
+            }
+
+            if (options.getQueryTimeout() > 0) {
+                stmt.setQueryTimeout(options.getQueryTimeout());
+            }
+
+            return stmt;
+        } catch (SQLException e) {
+            stmt.close();
+            throw e;
+        }
+    }
+
+    private void prepareStatement(int index, SpatialObject object, PreparedStatement stmt) throws SQLException {
         try {
             setGeometryOrNull(stmt, index, adapter.getGeometryAdapter()
-                    .getGeometry(geometry, false, stmt.getConnection()));
+                    .getGeometry(object, false, stmt.getConnection()));
         } catch (Exception e) {
-            throw new SQLException("Failed to convert geometry to database representation.", e);
+            throw new SQLException("Failed to convert spatial object to database representation.", e);
         }
     }
 
     public long count(Select select) throws SQLException {
+        return count(select, StatementOptions.defaults());
+    }
+
+    public long count(Select select, StatementOptions options) throws SQLException {
         try (Connection connection = adapter.getPool().getConnection()) {
-            return count(select, connection);
+            return count(select, connection, options);
         }
     }
 
     public long count(Select select, Connection connection) throws SQLException {
-        Table table = Table.of(Select.of(select).removeOrderBy());
+        return count(select, connection, StatementOptions.defaults());
+    }
+
+    public long count(Select select, Connection connection, StatementOptions options) throws SQLException {
+        Table table = Table.of(Select.of(select)
+                .removeOrderBy()
+                .removeOffset()
+                .removeFetch());
         Select count = Select.newInstance()
-                .select(Function.of("count", WildcardColumn.of(table)))
+                .select(Function.of("count", WildcardColumn.newInstance()))
                 .from(table);
 
-        try (PreparedStatement stmt = prepareStatement(count, connection);
+        Objects.requireNonNull(options, "The statement options must not be null.");
+        try (PreparedStatement stmt = prepareStatement(count, connection, StatementOptions.of(options).fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             return rs.next() ? rs.getLong(1) : 0;
         }
@@ -124,30 +128,24 @@ public abstract class SqlHelper {
     public String toSql(SqlObject object, SqlBuildOptions options) {
         options.setPlaceholderBuilder((placeholder, op) -> {
             Object value = placeholder.getValue().orElse(null);
-            if (value instanceof Boolean booleanValue) {
-                return booleanValue ? "1" : "0";
-            } else if (value instanceof String
-                    || value instanceof Date) {
-                return "'" + value + "'";
-            } else if (value instanceof Timestamp timestamp) {
-                return "'" + timestamp.toInstant()
+            return switch (value) {
+                case Boolean booleanValue -> booleanValue ? "1" : "0";
+                case String string -> StringLiteral.of(string).toSql(options);
+                case Date date -> "'" + date + "'";
+                case Timestamp timestamp -> "'" + timestamp.toInstant()
                         .atOffset(ZoneOffset.UTC)
                         .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME) + "'";
-            } else if (value instanceof Geometry<?> geometry) {
-                return toSql(geometry);
-            } else if (value instanceof Envelope envelope) {
-                return toSql(envelope.convertToPolygon());
-            } else {
-                return String.valueOf(value);
-            }
+                case SpatialObject spatialObject -> toSql(spatialObject);
+                case null, default -> String.valueOf(value);
+            };
         });
 
         return SqlBuilder.newInstance().build(object, options);
     }
 
-    private String toSql(Geometry<?> geometry) {
+    private String toSql(SpatialObject object) {
         try {
-            return adapter.getGeometryAdapter().getAsText(geometry);
+            return adapter.getGeometryAdapter().getAsText(object);
         } catch (GeometryException e) {
             return null;
         }

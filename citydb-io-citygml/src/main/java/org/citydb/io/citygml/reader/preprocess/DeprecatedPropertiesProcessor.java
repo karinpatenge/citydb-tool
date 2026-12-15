@@ -1,26 +1,11 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.reader.preprocess;
 
+import org.citydb.io.citygml.reader.options.EmptyFeatureMode;
 import org.citydb.io.citygml.reader.util.FeatureHelper;
 import org.citygml4j.core.model.bridge.*;
 import org.citygml4j.core.model.building.AbstractBuilding;
@@ -28,14 +13,10 @@ import org.citygml4j.core.model.building.BuildingFurniture;
 import org.citygml4j.core.model.building.BuildingInstallation;
 import org.citygml4j.core.model.building.BuildingRoom;
 import org.citygml4j.core.model.cityfurniture.CityFurniture;
-import org.citygml4j.core.model.cityobjectgroup.CityObjectGroup;
 import org.citygml4j.core.model.common.GeometryInfo;
 import org.citygml4j.core.model.construction.AbstractFillingSurface;
 import org.citygml4j.core.model.construction.RoofSurface;
-import org.citygml4j.core.model.core.AbstractFeature;
-import org.citygml4j.core.model.core.AbstractSpace;
-import org.citygml4j.core.model.core.AbstractSpaceBoundaryProperty;
-import org.citygml4j.core.model.core.AbstractThematicSurface;
+import org.citygml4j.core.model.core.*;
 import org.citygml4j.core.model.deprecated.bridge.*;
 import org.citygml4j.core.model.deprecated.building.DeprecatedPropertiesOfAbstractBuilding;
 import org.citygml4j.core.model.deprecated.building.DeprecatedPropertiesOfBuildingFurniture;
@@ -69,29 +50,27 @@ import org.citygml4j.core.model.waterbody.WaterBody;
 import org.citygml4j.core.visitor.ObjectWalker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.xmlobjects.copy.Copier;
 import org.xmlobjects.gml.model.geometry.AbstractGeometry;
 import org.xmlobjects.gml.model.geometry.GeometryProperty;
 import org.xmlobjects.gml.model.geometry.aggregates.*;
 import org.xmlobjects.gml.model.geometry.complexes.CompositeSurface;
 import org.xmlobjects.gml.model.geometry.primitives.*;
-import org.xmlobjects.util.copy.CopyBuilder;
 
-import java.util.concurrent.ConcurrentLinkedQueue;
 
 public class DeprecatedPropertiesProcessor {
-    private final CopyBuilder copyBuilder;
+    private final Copier copier;
     private final DeprecatedPropertiesWalker deprecatedPropertiesWalker = new DeprecatedPropertiesWalker();
-    private final LodFilter lodFilter = new LodFilter()
-            .setMode(LodFilter.Mode.REMOVE)
-            .keepEmptyObjects(false)
-            .updateExtents(false);
+    private final LodFilter lod3Filter = createLodFilter(3);
+    private final LodFilter lod4Filter = createLodFilter(4);
 
+    private CityObjectGroupRemover groupRemover;
     private boolean useLod4AsLod3;
     private boolean mapLod0RoofEdge;
     private boolean mapLod1MultiSurfaces;
 
-    DeprecatedPropertiesProcessor(CopyBuilder copyBuilder) {
-        this.copyBuilder = copyBuilder;
+    DeprecatedPropertiesProcessor(Copier copier) {
+        this.copier = copier;
     }
 
     boolean isUseLod4AsLod3() {
@@ -121,8 +100,10 @@ public class DeprecatedPropertiesProcessor {
         return this;
     }
 
-    DeprecatedPropertiesProcessor withCityObjectGroups(ConcurrentLinkedQueue<CityObjectGroup> cityObjectGroups) {
-        lodFilter.withCityObjectGroups(cityObjectGroups);
+    DeprecatedPropertiesProcessor withCityObjectGroupRemover(CityObjectGroupRemover groupRemover) {
+        this.groupRemover = groupRemover;
+        lod3Filter.withCityObjectGroupRemover(groupRemover);
+        lod4Filter.withCityObjectGroupRemover(groupRemover);
         return this;
     }
 
@@ -131,17 +112,29 @@ public class DeprecatedPropertiesProcessor {
             GeometryInfo geometryInfo = feature.getGeometryInfo(true);
             if (geometryInfo.hasGeometries(4) || geometryInfo.hasImplicitGeometries(4)) {
                 if (geometryInfo.hasGeometries(3) || geometryInfo.hasImplicitGeometries(3)) {
-                    lodFilter.withLods(3).filter(feature);
+                    lod3Filter.filter(feature);
                 }
             }
         }
 
         feature.accept(deprecatedPropertiesWalker);
-        return !useLod4AsLod3 || lodFilter.withLods(4).filter(feature);
+        return !useLod4AsLod3 || lod4Filter.filter(feature);
     }
 
     void postprocess() {
-        lodFilter.postprocess();
+        if (useLod4AsLod3) {
+            lod4Filter.postprocess();
+        } else if (groupRemover != null) {
+            groupRemover.postprocess();
+        }
+    }
+
+    private static LodFilter createLodFilter(int lod) {
+        return new LodFilter()
+                .withLods(lod)
+                .setMode(LodFilter.Mode.REMOVE)
+                .emptyFeatures(EmptyFeatureMode.REMOVE)
+                .updateExtents(false);
     }
 
     private class DeprecatedPropertiesWalker extends ObjectWalker {
@@ -571,7 +564,7 @@ public class DeprecatedPropertiesProcessor {
                     if (properties.getLod4MultiSolid() != null) {
                         MultiSolidProperty property = properties.getLod4MultiSolid();
                         if (property.getObject() != null && property.getObject().getSolidMember().size() == 1) {
-                            plantCover.setLod3Solid(property.getObject().getSolidMember().get(0));
+                            plantCover.setLod3Solid(property.getObject().getSolidMember().getFirst());
                         } else {
                             processLod4Geometry(property, plantCover);
                         }
@@ -690,6 +683,14 @@ public class DeprecatedPropertiesProcessor {
             super.visit(waterBody);
         }
 
+        @Override
+        public void visit(ImplicitGeometry implicitGeometry) {
+        }
+
+        @Override
+        public void visit(GeometryProperty<?> property) {
+        }
+
         private void processLod1MultiSurface(MultiSurfaceProperty property, AbstractSpace object) {
             GenericThematicSurface thematicSurface = new GenericThematicSurface();
             thematicSurface.setLod1MultiSurface(property);
@@ -766,7 +767,7 @@ public class DeprecatedPropertiesProcessor {
         }
 
         public <S extends T, D extends T, T> D copy(S src, D dest, Class<T> template) {
-            return copyBuilder.shallowCopy(src, dest, template);
+            return copier.shallowCopy(src, dest, template);
         }
     }
 }

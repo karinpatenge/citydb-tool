@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.geometry;
@@ -25,17 +9,18 @@ import org.citydb.model.common.Child;
 import org.citydb.model.common.Describable;
 import org.citydb.model.common.Referencable;
 import org.citydb.model.common.Visitable;
+import org.citydb.model.util.CopySession;
 import org.citydb.model.walker.ModelWalker;
 
 import java.util.Optional;
 
-public abstract class Geometry<T extends Geometry<?>> extends Child implements SpatialObject, Referencable, Visitable, Describable<GeometryDescriptor> {
+public sealed abstract class Geometry<T extends Geometry<?>> extends Child
+        implements SpatialObject, Referencable, Visitable, Describable<GeometryDescriptor>
+        permits LineString, MultiLineString, MultiPoint, Point, Solid, SolidCollection, Surface {
     private String objectId;
     private Integer srid;
     private String srsIdentifier;
     private GeometryDescriptor descriptor;
-
-    public abstract T copy();
 
     public abstract GeometryType getGeometryType();
 
@@ -160,25 +145,25 @@ public abstract class Geometry<T extends Geometry<?>> extends Child implements S
             }
         });
 
-        Envelope envelope = getVertexDimension() == 2 ?
-                Envelope.of(
-                        Coordinate.of(coordinates[0], coordinates[1]),
-                        Coordinate.of(coordinates[3], coordinates[4])) :
-                Envelope.of(
-                        Coordinate.of(coordinates[0], coordinates[1], coordinates[2]),
-                        Coordinate.of(coordinates[3], coordinates[4], coordinates[5]));
+        Envelope envelope = getVertexDimension() == 2
+                ? Envelope.of(
+                Coordinate.of(coordinates[0], coordinates[1]),
+                Coordinate.of(coordinates[3], coordinates[4]))
+                : Envelope.of(
+                Coordinate.of(coordinates[0], coordinates[1], coordinates[2]),
+                Coordinate.of(coordinates[3], coordinates[4], coordinates[5]));
 
         return envelope
                 .setSRID(srid)
                 .setSrsIdentifier(srsIdentifier);
     }
 
-    T copyPropertiesFrom(Geometry<T> other) {
-        objectId = other.objectId;
-        srid = other.srid;
-        srsIdentifier = other.srsIdentifier;
-        descriptor = other.descriptor;
-
-        return self();
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        Geometry<?> geometry = (Geometry<?>) clone;
+        geometry.objectId = objectId;
+        geometry.srid = srid;
+        geometry.srsIdentifier = srsIdentifier;
+        geometry.descriptor = descriptor != null ? descriptor.copy() : null;
     }
 }

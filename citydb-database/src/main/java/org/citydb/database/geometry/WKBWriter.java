@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.geometry;
@@ -39,44 +23,72 @@ public class WKBWriter {
         return this;
     }
 
-    public String write(Geometry<?> geometry) {
-        return write(geometry, false);
+    public String write(SpatialObject object) {
+        return write(object, false);
     }
 
-    public String write(Geometry<?> geometry, boolean force3D) {
-        return geometry != null ?
-                write(geometry, force3D, new StringBuffer()).build() :
-                null;
+    public String write(SpatialObject object, boolean force3D) {
+        return object != null
+                ? write(object, force3D, new StringBuffer()).build()
+                : null;
     }
 
-    public byte[] writeBinary(Geometry<?> geometry) {
-        return writeBinary(geometry, false);
+    public byte[] writeBinary(SpatialObject object) {
+        return writeBinary(object, false);
     }
 
-    public byte[] writeBinary(Geometry<?> geometry, boolean force3D) {
-        return geometry != null ?
-                write(geometry, force3D, new ArrayBuffer()).build() :
-                null;
+    public byte[] writeBinary(SpatialObject object, boolean force3D) {
+        return object != null
+                ? write(object, force3D, new ArrayBuffer()).build()
+                : null;
+    }
+
+    private <T extends ByteBuffer> T write(SpatialObject object, boolean force3D, T buffer) {
+        return switch (object) {
+            case Geometry<?> geometry -> write(geometry, force3D, buffer);
+            case Envelope envelope -> write(envelope.convertToPolygon(), force3D, buffer);
+            case GeometryCollection collection -> write(collection, force3D, buffer);
+        };
+    }
+
+    private <T extends ByteBuffer> T write(GeometryCollection collection, boolean force3D, T buffer) {
+        int srid = includeSRID ? collection.getSRID().orElse(0) : 0;
+        int dimension = force3D ? 3 : collection.getVertexDimension();
+        int numberOfBytes = 4 + getHeaderBytes(srid);
+        for (Geometry<?> geometry : collection.getGeometries()) {
+            numberOfBytes += calculateBytes(geometry, dimension, srid);
+        }
+
+        buffer.allocate(numberOfBytes);
+        buffer.putByteOrder();
+        putGeometryType(buffer, WKBConstants.GEOMETRYCOLLECTION, dimension, srid);
+        buffer.putInt(collection.getGeometries().size());
+        for (Geometry<?> geometry : collection.getGeometries()) {
+            write(geometry, dimension, srid, buffer);
+        }
+
+        return buffer;
     }
 
     private <T extends ByteBuffer> T write(Geometry<?> geometry, boolean force3D, T buffer) {
         int srid = includeSRID ? geometry.getSRID().orElse(0) : 0;
         int dimension = force3D ? 3 : geometry.getVertexDimension();
         buffer.allocate(calculateBytes(geometry, dimension, srid));
-
-        switch (geometry.getGeometryType()) {
-            case POINT -> write((Point) geometry, dimension, srid, buffer);
-            case MULTI_POINT -> write((MultiPoint) geometry, dimension, srid, buffer);
-            case LINE_STRING -> write((LineString) geometry, dimension, srid, buffer);
-            case MULTI_LINE_STRING -> write((MultiLineString) geometry, dimension, srid, buffer);
-            case POLYGON -> write((Polygon) geometry, dimension, srid, buffer);
-            case MULTI_SURFACE, COMPOSITE_SURFACE, TRIANGULATED_SURFACE ->
-                    write((SurfaceCollection<?>) geometry, dimension, srid, buffer);
-            case SOLID -> write((Solid) geometry, dimension, srid, buffer);
-            case COMPOSITE_SOLID, MULTI_SOLID -> write((SolidCollection<?>) geometry, dimension, srid, buffer);
-        }
-
+        write(geometry, dimension, srid, buffer);
         return buffer;
+    }
+
+    private void write(Geometry<?> geometry, int dimension, int srid, ByteBuffer buffer) {
+        switch (geometry) {
+            case Point point -> write(point, dimension, srid, buffer);
+            case MultiPoint multiPoint -> write(multiPoint, dimension, srid, buffer);
+            case LineString lineString -> write(lineString, dimension, srid, buffer);
+            case MultiLineString multiLineString -> write(multiLineString, dimension, srid, buffer);
+            case Polygon polygon -> write(polygon, dimension, srid, buffer);
+            case SurfaceCollection<?> surfaceCollection -> write(surfaceCollection, dimension, srid, buffer);
+            case Solid solid -> write(solid, dimension, srid, buffer);
+            case SolidCollection<?> solidCollection -> write(solidCollection, dimension, srid, buffer);
+        }
     }
 
     private void write(Point point, int dimension, int srid, ByteBuffer buffer) {
@@ -154,16 +166,15 @@ public class WKBWriter {
     }
 
     private int calculateBytes(Geometry<?> geometry, int dimension, int srid) {
-        return switch (geometry.getGeometryType()) {
-            case POINT -> calculateBytes((Point) geometry, dimension, srid);
-            case MULTI_POINT -> calculateBytes((MultiPoint) geometry, dimension, srid);
-            case LINE_STRING -> calculateBytes((LineString) geometry, dimension, srid);
-            case MULTI_LINE_STRING -> calculateBytes((MultiLineString) geometry, dimension, srid);
-            case POLYGON -> calculateBytes((Polygon) geometry, dimension, srid);
-            case MULTI_SURFACE, COMPOSITE_SURFACE, TRIANGULATED_SURFACE ->
-                    calculateBytes((SurfaceCollection<?>) geometry, dimension, srid);
-            case SOLID -> calculateBytes((Solid) geometry, dimension, srid);
-            case COMPOSITE_SOLID, MULTI_SOLID -> calculateBytes((SolidCollection<?>) geometry, dimension, srid);
+        return switch (geometry) {
+            case Point point -> calculateBytes(point, dimension, srid);
+            case MultiPoint multiPoint -> calculateBytes(multiPoint, dimension, srid);
+            case LineString lineString -> calculateBytes(lineString, dimension, srid);
+            case MultiLineString multiLineString -> calculateBytes(multiLineString, dimension, srid);
+            case Polygon polygon -> calculateBytes(polygon, dimension, srid);
+            case SurfaceCollection<?> surfaceCollection -> calculateBytes(surfaceCollection, dimension, srid);
+            case Solid solid -> calculateBytes(solid, dimension, srid);
+            case SolidCollection<?> solidCollection -> calculateBytes(solidCollection, dimension, srid);
         };
     }
 
@@ -272,13 +283,13 @@ public class WKBWriter {
     }
 
     private abstract class ByteBuffer {
-        final int[] indexes;
-        int pos;
+        private final int[] indexes;
+        private int pos;
 
         ByteBuffer() {
-            indexes = WKBWriter.this.useBigEndian ?
-                    new int[]{0, 2, 0, 1, 2, 3, 4, 5, 6, 7} :
-                    new int[]{1, 6, 7, 6, 5, 4, 3, 2, 1, 0};
+            indexes = WKBWriter.this.useBigEndian
+                    ? new int[]{0, 2, 0, 1, 2, 3, 4, 5, 6, 7}
+                    : new int[]{1, 6, 7, 6, 5, 4, 3, 2, 1, 0};
         }
 
         abstract void allocate(int length);
@@ -320,8 +331,8 @@ public class WKBWriter {
     }
 
     private class StringBuffer extends ByteBuffer {
-        final static char[] hexArray = "0123456789ABCDEF".toCharArray();
-        char[] data;
+        private static final char[] hexArray = "0123456789ABCDEF".toCharArray();
+        private char[] data;
 
         @Override
         void allocate(int length) {
@@ -341,7 +352,7 @@ public class WKBWriter {
     }
 
     private class ArrayBuffer extends ByteBuffer {
-        byte[] data;
+        private byte[] data;
 
         @Override
         void allocate(int length) {

@@ -1,27 +1,10 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter.geometry;
 
-import com.alibaba.fastjson2.JSONObject;
 import org.citydb.database.geometry.GeometryException;
 import org.citydb.model.geometry.Geometry;
 import org.citydb.model.geometry.GeometryDescriptor;
@@ -31,6 +14,7 @@ import org.citydb.operation.exporter.common.DatabaseExporter;
 import org.citydb.sqlbuilder.literal.Placeholder;
 import org.citydb.sqlbuilder.query.Select;
 import org.citydb.sqlbuilder.schema.Table;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -93,10 +77,10 @@ public class GeometryExporter extends DatabaseExporter {
     }
 
     Geometry<?> doExport(long id, boolean isImplicit, ResultSet rs) throws ExportException, SQLException {
-        Object geometryObject = isImplicit ?
-                rs.getObject("implicit_geometry") :
-                rs.getObject("geometry");
-        JSONObject properties = getJSONObject(rs.getString("geometry_properties"));
+        Object geometryObject = isImplicit
+                ? rs.getObject("implicit_geometry")
+                : rs.getObject("geometry");
+        ObjectNode properties = getJsonObject(rs.getString("geometry_properties"));
         if (geometryObject != null && properties != null) {
             try {
                 Geometry<?> geometry = adapter.getGeometryAdapter().buildGeometry(geometryObject, properties);

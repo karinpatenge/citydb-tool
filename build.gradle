@@ -6,7 +6,7 @@ plugins {
 
 apply from: 'properties.gradle'
 
-version = '1.2.0'
+version = '2.0.0'
 
 allprojects {
     group = 'org.citydb'
@@ -19,30 +19,48 @@ subprojects {
     apply plugin: 'idea'
 
     version = parent.version
+    def projectVersion = project.version
+    def appName = rootProject.ext.appName
+    def appWebsiteUrl = rootProject.ext.appWebsiteUrl
+    def appGitHubUrl = rootProject.ext.appGitHubUrl
+    def appGitConnection = rootProject.ext.appGitConnection
+    def appIssueTrackerUrl = rootProject.ext.appIssueTrackerUrl
+    def appCopyrightYear = rootProject.ext.appCopyrightYear
+    def vendorName = rootProject.ext.vendorName
+    def vendorWebsiteUrl = rootProject.ext.vendorWebsiteUrl
 
     java {
         toolchain {
-            languageVersion = JavaLanguageVersion.of(17)
+            languageVersion = JavaLanguageVersion.of(21)
         }
         compileJava {
             options.javaModuleVersion = provider { project.version }
-            options.encoding = 'UTF-8'
         }
         withJavadocJar()
         withSourcesJar()
     }
 
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+    }
+
     repositories {
+        mavenCentral()
         maven {
             url = 'https://repo.osgeo.org/repository/release/'
+            mavenContent {
+                releasesOnly()
+            }
         }
         maven {
             url = 'https://central.sonatype.com/repository/maven-snapshots/'
+            mavenContent {
+                snapshotsOnly()
+            }
         }
         maven {
             url = 'https://3dcitydb.org/maven'
         }
-        mavenCentral()
     }
 
     dependencies {
@@ -57,15 +75,6 @@ subprojects {
     extraJavaModuleInfo {
         failOnMissingModuleInfo = false
         deriveAutomaticModuleNamesFromFileNames = true
-        module('org.apache.tomcat:tomcat-jdbc', 'org.apache.tomcat.jdbc') {
-            requires('java.sql')
-            requires('java.management')
-            requires('org.apache.tomcat.juli')
-            exportAllPackages()
-        }
-        module('com.google.code.findbugs:jsr305', 'com.google.code.findbugs.jsr305') {
-            exportAllPackages()
-        }
     }
 
     idea {
@@ -94,12 +103,10 @@ subprojects {
             bottom """
                 <a href="${appIssueTrackerUrl}">Report a bug or suggest an enhancement</a><br>
                 ${project.name} is open source and licensed under the <a target="_blank" href="https://www.apache.org/licenses/LICENSE-2.0">Apache License, Version 2.0</a>.<br>
-                Official website and more information at: <a target="_blank" href="$appWebsiteUrl">$appWebsiteUrl</a><br>
-                Copyright &copy; $appCopyrightYear<br>
-                $vendorName, $vendorCountry<br>
-                <a target="_blank" href="$vendorWebsiteUrl">$vendorWebsiteUrl</a>
+                Official website and more information at: <a target="_blank" href="${appWebsiteUrl}">${appWebsiteUrl}</a><br>
+                Copyright &copy; ${appCopyrightYear} ${vendorName}
                 """.replaceAll("[\r|\n]+", "")
-            addStringOption('doctitle', project.name + ' - ' + project.version)
+            addStringOption('doctitle', project.name + ' ' + project.version)
             addStringOption('Xdoclint:none', '-quiet')
         }
 
@@ -109,7 +116,7 @@ subprojects {
                     filteringCharset = 'UTF-8'
                     filter(ReplaceTokens, tokens: [
                             name: module,
-                            version: version,
+                            version: projectVersion,
                             appName: appName,
                     ])
                 }

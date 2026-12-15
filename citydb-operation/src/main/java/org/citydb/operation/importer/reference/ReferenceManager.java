@@ -1,28 +1,13 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.importer.reference;
 
 import org.citydb.core.cache.PersistentMapStore;
 import org.citydb.core.concurrent.CountLatch;
+import org.citydb.core.function.CheckedRunnable;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.operation.importer.ImportException;
 import org.citydb.operation.importer.ImportOptions;
@@ -31,6 +16,7 @@ import org.slf4j.LoggerFactory;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -39,6 +25,7 @@ public class ReferenceManager {
     private final Logger logger = LoggerFactory.getLogger(ReferenceManager.class);
     private final DatabaseAdapter adapter;
     private final PersistentMapStore store;
+    private final Connection connection;
     private final ExecutorService service;
     private final CountLatch countLatch;
     private final int batchSize;
@@ -46,19 +33,26 @@ public class ReferenceManager {
     private Throwable exception;
     private volatile boolean shouldRun = true;
 
-    private ReferenceManager(DatabaseAdapter adapter, PersistentMapStore store, ImportOptions options) {
+    private ReferenceManager(DatabaseAdapter adapter, PersistentMapStore store, ImportOptions options, Connection connection) {
         this.adapter = adapter;
         this.store = store;
+        this.connection = connection;
 
-        service = Executors.newFixedThreadPool(options.getNumberOfThreads() > 0 ?
-                options.getNumberOfThreads() :
-                Math.max(2, Runtime.getRuntime().availableProcessors()));
+        service = Executors.newFixedThreadPool(connection != null
+                ? 1
+                : options.getNumberOfThreads() > 0
+                ? options.getNumberOfThreads()
+                : Math.max(2, Runtime.getRuntime().availableProcessors()));
         countLatch = new CountLatch();
-        batchSize = Math.min(1000, adapter.getSchemaAdapter().getMaximumBatchSize());
+        batchSize = Math.min(1000, adapter.getSchemaAdapter().getDefaultBatchSize());
     }
 
     public static ReferenceManager newInstance(DatabaseAdapter adapter, PersistentMapStore store, ImportOptions options) {
-        return new ReferenceManager(adapter, store, options);
+        return new ReferenceManager(adapter, store, options, null);
+    }
+
+    public static ReferenceManager newInstance(DatabaseAdapter adapter, PersistentMapStore store, ImportOptions options, Connection connection) {
+        return new ReferenceManager(adapter, store, options, connection);
     }
 
     public void storeReferences(ReferenceCache cache) {
@@ -75,12 +69,16 @@ public class ReferenceManager {
         }
     }
 
+    public void storeTargets(CacheType type, Map<String, Long> targets) {
+        if (!targets.isEmpty()) {
+            store(targets, type.ordinal() + "t");
+        }
+    }
+
     public void resolveReferences() {
         countLatch.await();
         for (CacheType type : CacheType.values()) {
-            if (shouldRun
-                    && store.hasMap(type.ordinal() + "r")
-                    && store.hasMap(type.ordinal() + "t")) {
+            if (shouldRun && store.hasMap(type.ordinal() + "r")) {
                 logger.debug("Resolving local {} references...", type.getLabel());
                 store.withCurrentVersion(() -> {
                     Map<String, Long> targets = store.getOrCreateMap(type.ordinal() + "t");
@@ -110,33 +108,41 @@ public class ReferenceManager {
 
     private <K, V> void store(Map<K, V> unresolved, String name) {
         Map<K, V> values = new HashMap<>(unresolved);
-        countLatch.increment();
-        service.execute(() -> {
-            try {
-                store.getOrCreateMap(name).putAll(values);
-            } finally {
-                countLatch.decrement();
-            }
-        });
+        execute(() -> store.getOrCreateMap(name).putAll(values));
     }
 
     private void update(Map<Long, Long> resolved, CacheType type) {
         Map<Long, Long> values = new HashMap<>(resolved);
+        execute(() -> {
+            if (connection != null) {
+                update(values, type, connection);
+            } else {
+                try (Connection connection = adapter.getPool().getConnection(true)) {
+                    update(values, type, connection);
+                }
+            }
+        });
+    }
+
+    private void update(Map<Long, Long> values, CacheType type, Connection connection) throws SQLException {
+        try (PreparedStatement stmt = connection.prepareStatement("update " +
+                adapter.getConnectionDetails().getSchema() + "." + type.getTable() +
+                " set " + type.getColumn() + " = ? where id = ?")) {
+            for (Map.Entry<Long, Long> entry : values.entrySet()) {
+                stmt.setLong(1, entry.getValue());
+                stmt.setLong(2, entry.getKey());
+                stmt.addBatch();
+            }
+
+            stmt.executeBatch();
+        }
+    }
+
+    private void execute(CheckedRunnable<Throwable> action) {
         countLatch.increment();
         service.execute(() -> {
             try {
-                try (Connection connection = adapter.getPool().getConnection(true);
-                     PreparedStatement stmt = connection.prepareStatement("update " +
-                             adapter.getConnectionDetails().getSchema() + "." + type.getTable() +
-                             " set " + type.getColumn() + " = ? where id = ?")) {
-                    for (Map.Entry<Long, Long> entry : values.entrySet()) {
-                        stmt.setLong(1, entry.getValue());
-                        stmt.setLong(2, entry.getKey());
-                        stmt.addBatch();
-                    }
-
-                    stmt.executeBatch();
-                }
+                action.run();
             } catch (Throwable e) {
                 shouldRun = false;
                 exception = e;

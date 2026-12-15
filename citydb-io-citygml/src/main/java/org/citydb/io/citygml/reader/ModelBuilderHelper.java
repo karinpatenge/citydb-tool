@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.reader;
@@ -29,14 +13,17 @@ import org.citydb.io.citygml.adapter.address.AddressAdapter;
 import org.citydb.io.citygml.adapter.appearance.builder.AppearanceHelper;
 import org.citydb.io.citygml.adapter.core.ImplicitGeometryAdapter;
 import org.citydb.io.citygml.adapter.geometry.builder.GeometryHelper;
+import org.citydb.io.citygml.adapter.geometry.builder.ImplicitGeometryHelper;
 import org.citydb.io.citygml.adapter.geometry.builder.Lod;
 import org.citydb.io.citygml.adapter.gml.CodeAdapter;
 import org.citydb.io.citygml.builder.ModelBuildException;
 import org.citydb.io.citygml.builder.ModelBuilder;
 import org.citydb.io.citygml.reader.options.FormatOptions;
+import org.citydb.io.citygml.reader.preprocess.ImplicitGeometryResolver;
 import org.citydb.io.citygml.reader.util.FeatureHelper;
 import org.citydb.io.citygml.reader.util.FileMetadata;
 import org.citydb.io.reader.ReadOptions;
+import org.citydb.io.reader.options.ImplicitGeometryScope;
 import org.citydb.model.address.Address;
 import org.citydb.model.appearance.Appearance;
 import org.citydb.model.common.Child;
@@ -44,14 +31,12 @@ import org.citydb.model.common.ExternalFile;
 import org.citydb.model.common.Name;
 import org.citydb.model.feature.Feature;
 import org.citydb.model.geometry.Geometry;
-import org.citydb.model.geometry.ImplicitGeometry;
 import org.citydb.model.property.*;
+import org.citydb.model.property.AddressProperty;
+import org.citydb.model.property.ImplicitGeometryProperty;
 import org.citygml4j.core.model.CityGMLVersion;
-import org.citygml4j.core.model.appearance.AbstractSurfaceData;
-import org.citygml4j.core.model.core.AbstractAppearance;
-import org.citygml4j.core.model.core.AbstractAppearanceProperty;
-import org.citygml4j.core.model.core.AbstractFeature;
-import org.citygml4j.core.model.core.StandardObjectClassifier;
+import org.citygml4j.core.model.core.*;
+import org.citygml4j.xml.CityGMLContext;
 import org.citygml4j.xml.module.Module;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +48,7 @@ import org.xmlobjects.gml.model.base.AbstractInlineProperty;
 import org.xmlobjects.gml.model.base.ResolvableAssociation;
 import org.xmlobjects.gml.model.basictypes.Code;
 import org.xmlobjects.gml.model.geometry.AbstractGeometry;
+import org.xmlobjects.gml.model.geometry.Envelope;
 import org.xmlobjects.gml.model.geometry.SRSReference;
 import org.xmlobjects.stream.XMLWriter;
 import org.xmlobjects.stream.XMLWriterFactory;
@@ -81,9 +67,9 @@ public class ModelBuilderHelper {
     private final CityGMLAdapterContext context;
     private final AppearanceHelper appearanceHelper;
     private final GeometryHelper geometryHelper;
+    private final ImplicitGeometryHelper implicitGeometryHelper;
     private final Map<Class<?>, ModelBuilder<?, ?>> builderCache = new IdentityHashMap<>();
     private final Set<String> featureIdCache = new HashSet<>();
-    private final Set<String> surfaceDataIdCache = new HashSet<>();
     private final Set<String> geometryIdCache = new HashSet<>();
     private final Set<String> addressIdCache = new HashSet<>();
     private final Set<String> externalFileIdCache = new HashSet<>();
@@ -94,33 +80,40 @@ public class ModelBuilderHelper {
     private boolean failFast;
     private boolean computeEnvelopes;
     private boolean includeXALSource;
+    private ImplicitGeometryScope implicitGeometryScope;
+    private XMLObjects xmlObjects;
 
-    ModelBuilderHelper(InputFile file, PersistentMapStore store, CityGMLAdapterContext context) {
+    ModelBuilderHelper(InputFile file, ImplicitGeometryResolver resolver, PersistentMapStore store, CityGMLAdapterContext context) {
         this.file = Objects.requireNonNull(file, "The input file must not be null.");
         this.store = Objects.requireNonNull(store, "The persistent map store must not be null.");
-        this.context = Objects.requireNonNull(context, "CityGML adapter context must not be null.");
+        this.context = Objects.requireNonNull(context, "The CityGML adapter context must not be null.");
 
         appearanceHelper = new AppearanceHelper(this);
         geometryHelper = new GeometryHelper(appearanceHelper, this);
+        implicitGeometryHelper = new ImplicitGeometryHelper(resolver, this);
     }
 
-    private ModelBuilderHelper doInitialize(FileMetadata metadata, ReadOptions options, FormatOptions<?> formatOptions) {
+    private ModelBuilderHelper doInitialize(FileMetadata metadata, ReadOptions options, FormatOptions<?> formatOptions, CityGMLContext context) {
         version = metadata.getVersion() != null ? metadata.getVersion() : CityGMLVersion.v3_0;
         encoding = metadata.getEncoding() != null ? metadata.getEncoding() : StandardCharsets.UTF_8.name();
         rootSrsName = metadata.getSrsName();
         failFast = options.isFailFast();
         computeEnvelopes = options.isComputeEnvelopes();
+        implicitGeometryScope = options.getImplicitGeometryScope();
         appearanceHelper.initialize(formatOptions);
+        implicitGeometryHelper.initialize(formatOptions);
+        xmlObjects = context != null ? context.getXMLObjects() : null;
         return this;
     }
 
-    ModelBuilderHelper initialize(FileMetadata metadata, ReadOptions options, CityGMLFormatOptions formatOptions) {
+    ModelBuilderHelper initialize(FileMetadata metadata, ReadOptions options, CityGMLFormatOptions formatOptions, CityGMLContext context) {
         includeXALSource = formatOptions.isIncludeXALSource();
-        return doInitialize(metadata, options, formatOptions);
+        return doInitialize(metadata, options, formatOptions, context);
     }
 
     ModelBuilderHelper initialize(FileMetadata metadata, ReadOptions options, CityJSONFormatOptions formatOptions) {
-        return doInitialize(metadata, options, formatOptions);
+        includeXALSource = false;
+        return doInitialize(metadata, options, formatOptions, null);
     }
 
     public InputFile getInputFile() {
@@ -173,9 +166,9 @@ public class ModelBuilderHelper {
 
     public String getInheritedSrsName(SRSReference source) {
         SRSReference reference = source.getInheritedSRSReference();
-        return reference.getSrsName() != null ?
-                reference.getSrsName() :
-                rootSrsName;
+        return reference.getSrsName() != null
+                ? reference.getSrsName()
+                : rootSrsName;
     }
 
     public <K, V> Map<K, V> getOrCreatePersistentMap(String name) {
@@ -192,16 +185,31 @@ public class ModelBuilderHelper {
         return null;
     }
 
+    public boolean hasImplicitGeometries() {
+        return implicitGeometryHelper.hasImplicitGeometries();
+    }
+
+    public Envelope computeEnvelope(ImplicitGeometry implicitGeometry) {
+        return implicitGeometryHelper.computeEnvelope(implicitGeometry);
+    }
+
     public boolean lookupAndPut(AbstractGML feature) {
         return feature.getId() != null && !featureIdCache.add(feature.getId());
     }
 
-    public boolean lookupAndPut(AbstractSurfaceData surfaceData) {
-        return surfaceData.getId() != null && !surfaceDataIdCache.add(surfaceData.getId());
-    }
+    public boolean lookupAndPut(org.xmlobjects.gml.model.geometry.GeometryProperty<?> property) {
+        String objectId = property.getObject() != null
+                ? property.getObject().getId()
+                : FeatureHelper.getIdFromReference(property.getHref());
+        if (objectId != null) {
+            if (implicitGeometryScope == ImplicitGeometryScope.GLOBAL) {
+                return store.getOrCreateMap("implicit-geometries").putIfAbsent(objectId, true) != null;
+            } else {
+                return !geometryIdCache.add(objectId);
+            }
+        }
 
-    public boolean lookupAndPut(AbstractGeometry geometry) {
-        return geometry.getId() != null && !geometryIdCache.add(geometry.getId());
+        return false;
     }
 
     public boolean lookupAndPut(org.citygml4j.core.model.core.Address address) {
@@ -282,18 +290,14 @@ public class ModelBuilderHelper {
         addProperty(getAppearanceProperty(name, source), attribute::addProperty);
     }
 
-    public void addAppearance(Name name, AbstractAppearanceProperty source, ImplicitGeometry geometry) throws ModelBuildException {
-        addProperty(getAppearanceProperty(name, source), geometry::addAppearance);
-    }
-
     public Appearance getAppearance(AbstractAppearance source) throws ModelBuildException {
         return appearanceHelper.getAppearance(source);
     }
 
     public GeometryProperty getGeometryProperty(Name name, org.xmlobjects.gml.model.geometry.GeometryProperty<?> source, Lod lod, boolean force2D) throws ModelBuildException {
-        return source != null && source.getObject() != null ?
-                getGeometryProperty(name, geometryHelper.getGeometry(source.getObject(), force2D), lod) :
-                null;
+        return source != null && source.getObject() != null
+                ? getGeometryProperty(name, geometryHelper.getGeometry(source.getObject(), force2D), lod)
+                : null;
     }
 
     public GeometryProperty getGeometryProperty(Name name, org.xmlobjects.gml.model.geometry.GeometryProperty<?> source, Lod lod) throws ModelBuildException {
@@ -458,33 +462,30 @@ public class ModelBuilderHelper {
     }
 
     public ImplicitGeometryProperty getImplicitGeometryProperty(Name name, org.citygml4j.core.model.core.ImplicitGeometryProperty source, Lod lod, boolean force2D) throws ModelBuildException {
-        return source != null ?
-                getImplicitGeometryProperty(name, source.getObject(), lod, force2D) :
-                null;
+        return source != null
+                ? getImplicitGeometryProperty(name, source.getObject(), lod, force2D)
+                : null;
     }
 
     public ImplicitGeometryProperty getImplicitGeometryProperty(Name name, org.citygml4j.core.model.core.ImplicitGeometryProperty source, Lod lod) throws ModelBuildException {
         return getImplicitGeometryProperty(name, source, lod, false);
     }
 
-    public ImplicitGeometryProperty getImplicitGeometryProperty(Name name, org.citygml4j.core.model.core.ImplicitGeometry source, Lod lod, boolean force2D) throws ModelBuildException {
-        return source != null ?
-                getImplicitGeometryProperty(source, geometryHelper.getImplicitGeometry(source, name, force2D), lod) :
-                null;
-    }
-
     public ImplicitGeometryProperty getImplicitGeometryProperty(Name name, org.citygml4j.core.model.core.ImplicitGeometry source, Lod lod) throws ModelBuildException {
         return getImplicitGeometryProperty(name, source, lod, false);
     }
 
-    private ImplicitGeometryProperty getImplicitGeometryProperty(org.citygml4j.core.model.core.ImplicitGeometry source, ImplicitGeometryProperty target, Lod lod) throws ModelBuildException {
-        if (source != null && target != null) {
-            target = buildObject(source, target, getOrCreateBuilder(ImplicitGeometryAdapter.class));
-            if (lod != null && lod != Lod.NONE) {
-                target.setLod(lod.getValue());
-            }
+    public ImplicitGeometryProperty getImplicitGeometryProperty(Name name, org.citygml4j.core.model.core.ImplicitGeometry source, Lod lod, boolean force2D) throws ModelBuildException {
+        if (source != null) {
+            ImplicitGeometryProperty target = implicitGeometryHelper.getImplicitGeometry(name, source, force2D);
+            if (target != null) {
+                target = buildObject(source, target, getOrCreateBuilder(ImplicitGeometryAdapter.class));
+                if (lod != null && lod != Lod.NONE) {
+                    target.setLod(lod.getValue());
+                }
 
-            return target;
+                return target;
+            }
         }
 
         return null;
@@ -650,15 +651,15 @@ public class ModelBuilderHelper {
     }
 
     public String getFeatureReference(ResolvableAssociation<?> association) {
-        return association != null && !AbstractGeometry.class.isAssignableFrom(association.getTargetType()) ?
-                getReference(association) :
-                null;
+        return association != null && !AbstractGeometry.class.isAssignableFrom(association.getTargetType())
+                ? getReference(association)
+                : null;
     }
 
     private String getReference(ResolvableAssociation<?> association) {
-        return association != null && association.getHref() != null ?
-                getIdFromReference(association.getHref()) :
-                null;
+        return association != null && association.getHref() != null
+                ? FeatureHelper.getIdFromReference(association.getHref())
+                : null;
     }
 
     @SuppressWarnings("unchecked")
@@ -711,8 +712,7 @@ public class ModelBuilderHelper {
     }
 
     public String toXML(Object source, Module... modules) throws ModelBuildException {
-        if (source != null) {
-            XMLObjects xmlObjects = context.getCityGMLContext().getXMLObjects();
+        if (xmlObjects != null && source != null) {
             try (ByteArrayOutputStream stream = new ByteArrayOutputStream(1024)) {
                 try (XMLWriter writer = XMLWriterFactory.newInstance(xmlObjects)
                         .createWriter(stream, encoding)
@@ -743,7 +743,6 @@ public class ModelBuilderHelper {
     private void clear() {
         appearanceHelper.reset();
         featureIdCache.clear();
-        surfaceDataIdCache.clear();
         geometryIdCache.clear();
         addressIdCache.clear();
         externalFileIdCache.clear();

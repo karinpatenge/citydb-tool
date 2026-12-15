@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.writer;
@@ -52,6 +36,7 @@ import org.citydb.model.property.ImplicitGeometryProperty;
 import org.citygml4j.core.model.CityGMLVersion;
 import org.citygml4j.core.model.core.*;
 import org.citygml4j.core.model.core.AddressProperty;
+import org.citygml4j.xml.CityGMLContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.event.Level;
@@ -93,6 +78,7 @@ public class ModelSerializerHelper {
     private boolean mapLod0RoofEdge;
     private boolean mapLod1MultiSurfaces;
     private AddressMode addressMode;
+    private XMLObjects xmlObjects;
 
     ModelSerializerHelper(GlobalFeatureWriter writer, PersistentMapStore store, CityGMLAdapterContext context) {
         this.writer = Objects.requireNonNull(writer, "The global feature writer must not be null.");
@@ -104,7 +90,7 @@ public class ModelSerializerHelper {
         preprocessor = new Preprocessor();
     }
 
-    ModelSerializerHelper initialize(WriteOptions options, CityGMLFormatOptions formatOptions) {
+    ModelSerializerHelper initialize(WriteOptions options, CityGMLFormatOptions formatOptions, CityGMLContext context) {
         failFast = options.isFailFast();
         version = formatOptions.getVersion();
         versionHelper = CityGMLVersionHelper.of(version);
@@ -113,6 +99,7 @@ public class ModelSerializerHelper {
         mapLod1MultiSurfaces = version == CityGMLVersion.v3_0 && formatOptions.isMapLod1MultiSurfaces();
         preprocessor.checkForDeprecatedLod4Geometry(version == CityGMLVersion.v3_0 && formatOptions.isUseLod4AsLod3());
         addressMode = formatOptions.getAddressMode();
+        xmlObjects = context != null ? context.getXMLObjects() : null;
         return this;
     }
 
@@ -122,7 +109,7 @@ public class ModelSerializerHelper {
                 .setMapLod0RoofEdge(true)
                 .setMapLod1MultiSurfaces(true)
                 .setUseLod4AsLod3(formatOptions.isUseLod4AsLod3())
-                .setAddressMode(AddressMode.COLUMNS_FIRST));
+                .setAddressMode(AddressMode.COLUMNS_FIRST), null);
     }
 
     public CityGMLAdapterContext getContext() {
@@ -188,9 +175,9 @@ public class ModelSerializerHelper {
     public boolean isSupportedByCityGMLVersion(FeatureProperty property) {
         if (property != null) {
             Feature feature = property.getObject().orElse(null);
-            return feature != null ?
-                    isSupportedByCityGMLVersion(feature) :
-                    property.getReference().isPresent();
+            return feature != null
+                    ? isSupportedByCityGMLVersion(feature)
+                    : property.getReference().isPresent();
         } else {
             return false;
         }
@@ -234,6 +221,7 @@ public class ModelSerializerHelper {
 
     public org.citydb.model.geometry.ImplicitGeometry getOrLookupObject(ImplicitGeometryProperty property) {
         return property.getObject().orElseGet(() -> property.getReference()
+                .map(ImplicitGeometryReference::getObjectId)
                 .map(preprocessor::lookupImplicitGeometry)
                 .orElse(null));
     }
@@ -265,16 +253,16 @@ public class ModelSerializerHelper {
     }
 
     public void addStandardObjectClassifiers(Feature source, StandardObjectClassifier target, String namespace) throws ModelSerializeException {
-        Attribute classifier = source.getAttributes().getFirst(Name.of("class", namespace)).orElse(null);
+        Attribute classifier = source.getAttributes().getFirst(Name.of("class", namespace), DataType.CODE).orElse(null);
         if (classifier != null) {
             target.setClassifier(buildObject(classifier, getOrCreateSerializer(CodeAdapter.class)));
         }
 
-        for (Attribute attribute : source.getAttributes().get(Name.of("function", namespace))) {
+        for (Attribute attribute : source.getAttributes().get(Name.of("function", namespace), DataType.CODE)) {
             target.getFunctions().add(buildObject(attribute, getOrCreateSerializer(CodeAdapter.class)));
         }
 
-        for (Attribute attribute : source.getAttributes().get(Name.of("usage", namespace))) {
+        for (Attribute attribute : source.getAttributes().get(Name.of("usage", namespace), DataType.CODE)) {
             target.getUsages().add(buildObject(attribute, getOrCreateSerializer(CodeAdapter.class)));
         }
     }
@@ -433,9 +421,9 @@ public class ModelSerializerHelper {
 
     public ImplicitGeometry getImplicitGeometry(ImplicitGeometryProperty source, boolean force3D) throws ModelSerializeException {
         ImplicitGeometry target = geometryHelper.getImplicitGeometry(source, force3D);
-        return target != null ?
-                buildObject(source, target, getOrCreateSerializer(ImplicitGeometryAdapter.class)) :
-                null;
+        return target != null
+                ? buildObject(source, target, getOrCreateSerializer(ImplicitGeometryAdapter.class))
+                : null;
     }
 
     public ImplicitGeometry getImplicitGeometry(ImplicitGeometryProperty source) throws ModelSerializeException {
@@ -567,8 +555,7 @@ public class ModelSerializerHelper {
     }
 
     public <T> T fromXML(String source, Class<T> type) {
-        if (source != null) {
-            XMLObjects xmlObjects = context.getCityGMLContext().getXMLObjects();
+        if (xmlObjects != null && source != null) {
             try (XMLReader reader = getOrCreateXMLReaderFactory(xmlObjects)
                     .createReader(new StringReader(source))) {
                 return xmlObjects.fromXML(reader, type);

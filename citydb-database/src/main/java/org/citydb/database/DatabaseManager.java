@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database;
@@ -28,10 +12,12 @@ import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.adapter.DatabaseAdapterException;
 import org.citydb.database.adapter.DatabaseAdapterManager;
 import org.citydb.database.connection.ConnectionDetails;
+import org.citydb.database.connection.DriverDataSource;
 import org.citydb.database.connection.PoolOptions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.sql.Driver;
 import java.sql.SQLException;
 import java.util.Objects;
 import java.util.Properties;
@@ -52,12 +38,12 @@ public class DatabaseManager {
     public void connect(ConnectionDetails connectionDetails, DatabaseAdapterManager manager) throws DatabaseException, SQLException {
         Objects.requireNonNull(connectionDetails, "The connection details must not be null.");
         connectionDetails.fillAbsentValuesFromEnv()
-                .setDatabaseNameIfAbsent("PostgreSQL");
+                .setDatabaseTypeIfAbsent(DatabaseConstants.DEFAULT_DATABASE_TYPE);
 
-        adapter = manager.getAdapterForDatabase(connectionDetails.getDatabaseName());
+        adapter = manager.getAdapterForDatabase(connectionDetails.getDatabaseType());
         if (adapter == null) {
             throw new DatabaseException("No database adapter available for the database '" +
-                    connectionDetails.getDatabaseName() + "'.");
+                    connectionDetails.getDatabaseType() + "'.");
         } else if (connectionDetails.getHost() == null) {
             throw new DatabaseException("Missing host name for database connection.");
         } else if (connectionDetails.getDatabase() == null) {
@@ -68,13 +54,16 @@ public class DatabaseManager {
             connectionDetails.setPort(adapter.getDefaultPort());
         }
 
+        connectionDetails.setDatabaseType(adapter.getDatabaseType());
+
+        String url = adapter.getConnectionString(connectionDetails.getHost(),
+                connectionDetails.getPort(),
+                connectionDetails.getDatabase());
+
         PoolProperties poolProperties = new PoolProperties();
-        poolProperties.setDriverClassName(adapter.getDriverClass().getName());
         poolProperties.setUsername(connectionDetails.getUser());
         poolProperties.setPassword(connectionDetails.getPassword());
-        poolProperties.setUrl(adapter.getConnectionString(connectionDetails.getHost(),
-                connectionDetails.getPort(),
-                connectionDetails.getDatabase()));
+        poolProperties.setUrl(url);
 
         poolProperties.setInitialSize(0);
         poolProperties.setDefaultAutoCommit(false);
@@ -85,10 +74,21 @@ public class DatabaseManager {
         Properties dbProperties = new Properties();
         adapter.setDefaultConnectionProperties(dbProperties);
         connectionDetails.getProperties().forEach((k, v) -> dbProperties.setProperty(k, String.valueOf(v)));
-        poolProperties.setDbProperties(dbProperties);
+        dbProperties.setProperty(DriverDataSource.USER_PROPERTY, connectionDetails.getUser());
+        if (connectionDetails.getPassword() != null) {
+            dbProperties.setProperty(DriverDataSource.PASSWORD_PROPERTY, connectionDetails.getPassword());
+        }
 
-        dataSource = new DataSource(poolProperties);
         try {
+            Class<? extends Driver> driverClass = adapter.getDriverClass();
+            if (driverClass == null) {
+                throw new DatabaseException("The database adapter " + adapter.getClass().getName() +
+                        " does not provide a JDBC driver class.");
+            }
+
+            poolProperties.setDataSource(DriverDataSource.of(driverClass, url, dbProperties));
+
+            dataSource = new DataSource(poolProperties);
             dataSource.createPool();
             adapter.initialize(Pool.newInstance(this), connectionDetails);
         } catch (DatabaseException | SQLException e) {
@@ -143,8 +143,9 @@ public class DatabaseManager {
             consumer.accept("SRID: " + adapter.getDatabaseMetadata().getSpatialReference().getSRID());
             consumer.accept("SRS name: " + adapter.getDatabaseMetadata().getSpatialReference().getName());
             consumer.accept("SRS URI: " + adapter.getDatabaseMetadata().getSpatialReference().getIdentifier());
-            consumer.accept("Changelog: " + (adapter.getDatabaseMetadata().isChangelogEnabled() ?
-                    "enabled" : "disabled"));
+            consumer.accept("Changelog: " + (adapter.getDatabaseMetadata().isChangelogEnabled()
+                    ? "enabled"
+                    : "disabled"));
         }
     }
 }

@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.importer.util;
@@ -43,10 +27,7 @@ import org.citydb.operation.importer.reference.CacheType;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.util.EnumMap;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
 public class SequenceGenerator {
     private final ImportHelper helper;
@@ -61,6 +42,19 @@ public class SequenceGenerator {
     public SequenceValues generateNextValues(Visitable visitable) throws SQLException {
         Processor processor = new Processor();
         visitable.accept(processor);
+        return generateNextValues(processor);
+    }
+
+    public SequenceValues generateNextValues(Collection<? extends Property<?>> properties) throws SQLException {
+        Processor processor = new Processor();
+        for (Property<?> property : properties) {
+            processor.walk(property);
+        }
+
+        return generateNextValues(processor);
+    }
+
+    private SequenceValues generateNextValues(Processor processor) throws SQLException {
         if (processor.exception != null) {
             throw processor.exception;
         }

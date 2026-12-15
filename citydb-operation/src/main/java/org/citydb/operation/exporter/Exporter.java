@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter;
@@ -27,6 +11,7 @@ import org.citydb.core.function.CheckedSupplier;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.model.feature.Feature;
 import org.citydb.model.geometry.ImplicitGeometry;
+import org.citydb.operation.exporter.util.ImplicitGeometryRegistry;
 
 import java.util.Objects;
 import java.util.Set;
@@ -34,8 +19,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 
-public class Exporter {
+public class Exporter implements AutoCloseable {
     private ExecutorService service;
+    private ImplicitGeometryRegistry implicitGeometryRegistry;
     private ThreadLocal<ExportHelper> contexts;
     private Set<ExportHelper> helpers;
     private CountLatch countLatch;
@@ -64,7 +50,7 @@ public class Exporter {
         return shouldRun;
     }
 
-    public Exporter startSession(DatabaseAdapter adapter, ExportOptions options) throws ExportException {
+    public Exporter startSession(DatabaseAdapter adapter, ExportOptions options) {
         if (state == State.SESSION_STARTED) {
             return this;
         }
@@ -72,30 +58,28 @@ public class Exporter {
         Objects.requireNonNull(adapter, "The database adapter must not be null.");
         Objects.requireNonNull(options, "The export options must not be null.");
 
-        try {
-            helpers = ConcurrentHashMap.newKeySet();
-            service = ExecutorHelper.newFixedAndBlockingThreadPool(options.getNumberOfThreads() > 0 ?
-                    options.getNumberOfThreads() :
-                    Math.max(2, Runtime.getRuntime().availableProcessors()), 1000);
+        implicitGeometryRegistry = ImplicitGeometryRegistry.of(options.getImplicitGeometryScope());
 
-            countLatch = new CountLatch();
-            contexts = ThreadLocal.withInitial(() -> {
-                try {
-                    ExportHelper helper = new ExportHelper(adapter, options);
-                    helpers.add(helper);
-                    return helper;
-                } catch (Exception e) {
-                    shouldRun = false;
-                    throw new RuntimeException(e);
-                }
-            });
+        helpers = ConcurrentHashMap.newKeySet();
+        service = ExecutorHelper.newFixedAndBlockingThreadPool(options.getNumberOfThreads() > 0
+                ? options.getNumberOfThreads()
+                : Math.max(2, Runtime.getRuntime().availableProcessors()), 1000);
 
-            state = State.SESSION_STARTED;
-            shouldRun = true;
-            return this;
-        } catch (Exception e) {
-            throw new ExportException("Failed to start export session.", e);
-        }
+        countLatch = new CountLatch();
+        contexts = ThreadLocal.withInitial(() -> {
+            try {
+                ExportHelper helper = new ExportHelper(adapter, options, implicitGeometryRegistry);
+                helpers.add(helper);
+                return helper;
+            } catch (Exception e) {
+                shouldRun = false;
+                throw new RuntimeException("Failed to start export session.", e);
+            }
+        });
+
+        state = State.SESSION_STARTED;
+        shouldRun = true;
+        return this;
     }
 
     public CompletableFuture<Feature> exportFeature(long id) {
@@ -145,13 +129,23 @@ public class Exporter {
             countLatch.await();
 
             for (ExportHelper helper : helpers) {
-                helper.close();
+                try {
+                    helper.close();
+                } catch (Exception e) {
+                    //
+                }
             }
         } catch (Exception e) {
             shouldRun = false;
             throw new ExportException("Failed to close export session.", e);
         } finally {
             service.shutdown();
+            implicitGeometryRegistry.clear();
         }
+    }
+
+    @Override
+    public void close() throws ExportException {
+        closeSession();
     }
 }

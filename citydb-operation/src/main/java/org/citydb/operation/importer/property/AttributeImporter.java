@@ -1,31 +1,16 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.importer.property;
 
-import com.alibaba.fastjson2.JSONArray;
+import org.citydb.core.json.Json;
 import org.citydb.database.schema.Sequence;
 import org.citydb.model.property.*;
 import org.citydb.operation.importer.ImportException;
 import org.citydb.operation.importer.ImportHelper;
+import tools.jackson.databind.node.ArrayNode;
 
 import java.sql.SQLException;
 import java.util.Collections;
@@ -63,8 +48,8 @@ public class AttributeImporter extends PropertyImporter {
         setStringOrNull(12, attribute.getCodeSpace().orElse(null));
         setStringOrNull(13, attribute.getUom().orElse(null));
 
-        JSONArray arrayValue = attribute.getArrayValue()
-                .map(array -> new JSONArray(array.getValues().stream()
+        ArrayNode arrayValue = attribute.getArrayValue()
+                .map(array -> Json.arrayOf(array.getValues().stream()
                         .map(Value::rawValue)
                         .toList()))
                 .orElse(null);
@@ -77,23 +62,22 @@ public class AttributeImporter extends PropertyImporter {
 
         if (attribute.hasProperties()) {
             for (Property<?> child : attribute.getProperties().getAll()) {
-                if (child instanceof Attribute childAttribute) {
-                    doImport(childAttribute, parentId, featureId);
-                } else if (child instanceof FeatureProperty property) {
-                    tableHelper.getOrCreateImporter(FeaturePropertyImporter.class)
+                switch (child) {
+                    case Attribute childAttribute -> doImport(childAttribute, parentId, featureId);
+                    case FeatureProperty property -> tableHelper.getOrCreateImporter(FeaturePropertyImporter.class)
                             .doImport(property, parentId, featureId);
-                } else if (child instanceof GeometryProperty property) {
-                    tableHelper.getOrCreateImporter(GeometryPropertyImporter.class)
+                    case GeometryProperty property -> tableHelper.getOrCreateImporter(GeometryPropertyImporter.class)
                             .doImport(property, parentId, featureId);
-                } else if (child instanceof ImplicitGeometryProperty property) {
-                    tableHelper.getOrCreateImporter(ImplicitGeometryPropertyImporter.class)
+                    case ImplicitGeometryProperty property ->
+                            tableHelper.getOrCreateImporter(ImplicitGeometryPropertyImporter.class)
+                                    .doImport(property, parentId, featureId);
+                    case AppearanceProperty property ->
+                            tableHelper.getOrCreateImporter(AppearancePropertyImporter.class)
+                                    .doImport(property, parentId, featureId);
+                    case AddressProperty property -> tableHelper.getOrCreateImporter(AddressPropertyImporter.class)
                             .doImport(property, parentId, featureId);
-                } else if (child instanceof AppearanceProperty property) {
-                    tableHelper.getOrCreateImporter(AppearancePropertyImporter.class)
-                            .doImport(property, parentId, featureId);
-                } else if (child instanceof AddressProperty property) {
-                    tableHelper.getOrCreateImporter(AddressPropertyImporter.class)
-                            .doImport(property, parentId, featureId);
+                    case null -> {
+                    }
                 }
             }
         }

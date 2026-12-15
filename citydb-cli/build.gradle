@@ -14,7 +14,12 @@ configurations {
     }
 }
 
-def log4j_version = '2.25.2'
+def projectVersion = project.version
+def appName = rootProject.ext.appName
+def appCliCommand = rootProject.ext.appCliCommand
+def appCopyrightYear = rootProject.ext.appCopyrightYear
+def vendorName = rootProject.ext.vendorName
+def log4jVersion = '2.26.1'
 
 dependencies {
     api project(':citydb-database')
@@ -28,10 +33,10 @@ dependencies {
     implementation project(':citydb-database-oracle')
     implementation project(':citydb-database-postgres')
     implementation project(':citydb-io-citygml')
-    implementation "org.apache.logging.log4j:log4j-core:$log4j_version"
-    implementation "org.apache.logging.log4j:log4j-slf4j2-impl:$log4j_version"
-    implementation "org.apache.logging.log4j:log4j-jul:$log4j_version"
-    citydb 'org.citydb:3dcitydb:5.1.1'
+    implementation "org.apache.logging.log4j:log4j-core:$log4jVersion"
+    implementation "org.apache.logging.log4j:log4j-slf4j2-impl:$log4jVersion"
+    implementation "org.apache.logging.log4j:log4j-jul:$log4jVersion"
+    citydb 'org.citydb:3dcitydb:5.2.0'
 }
 
 processResources {
@@ -40,7 +45,7 @@ processResources {
     filesMatching('**/application.properties') {
         filter(ReplaceTokens, tokens: [
                 name: appName,
-                version: version,
+                version: projectVersion,
                 copyrightYear: appCopyrightYear,
                 vendor: vendorName
         ])
@@ -52,15 +57,16 @@ application {
     mainClass = 'org.citydb.cli.Launcher'
     applicationName = appCliCommand
     executableDir = ''
+    applicationDefaultJvmArgs = ['--add-modules', 'ALL-DEFAULT']
 
     startScripts {
         doLast {
             def windows = getWindowsScript()
             def unix = getUnixScript()
-            windows.text = windows.text.replaceFirst('set APP_HOME=.*', '$0\r\nset WORKING_DIR=%CD%')
-                    .replaceFirst('set MODULE_PATH=.*', 'set MODULE_PATH=%APP_HOME%\\\\lib')
-            unix.text = unix.text.replaceFirst('(?m)^MODULE_PATH=.*',
-                    'MODULE_PATH=\\$APP_HOME/lib\n\nexport APP_HOME\nexport WORKING_DIR=\\$(pwd -P)')
+            windows.text = replaceOrFail(windows.text, '(?m)^set MODULE_PATH=.*',
+                    'set MODULE_PATH=%APP_HOME%\\\\lib', windows.name)
+            unix.text = replaceOrFail(unix.text, '(?m)^MODULE_PATH=.*',
+                    'MODULE_PATH=\\$APP_HOME/lib', unix.name)
         }
     }
 }
@@ -93,13 +99,13 @@ distributions {
                 from "$rootDir/resources/samples"
             }
             from("$projectDir/build/tmp/dir") {
-                mkdir "$projectDir/build/tmp/dir/plugins"
+                mkdir "$projectDir/build/tmp/dir/extensions"
             }
         }
     }
 
     docker {
-        distributionBaseName = "$appName-docker"
+        distributionBaseName = "${appName}-docker"
         contents {
             with distributions.main.contents
             exclude('*.bat')
@@ -119,4 +125,12 @@ static def parseVersion(String versionString) {
         throw new GradleException("Failed to parse the version '$versionString'. Use SemVer notation.")
     }
     version
+}
+
+static String replaceOrFail(String text, String regex, String replacement, String file) {
+    def matcher = text =~ regex
+    if (!matcher.find()) {
+        throw new GradleException("Pattern '$regex' not found in start script $file.")
+    }
+    matcher.replaceFirst(replacement)
 }

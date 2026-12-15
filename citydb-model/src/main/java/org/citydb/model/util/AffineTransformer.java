@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.util;
@@ -29,8 +13,8 @@ import org.citydb.model.common.Matrix4x4;
 import org.citydb.model.common.Visitable;
 import org.citydb.model.feature.Feature;
 import org.citydb.model.geometry.*;
-import org.citydb.model.property.AppearanceProperty;
 import org.citydb.model.property.ImplicitGeometryProperty;
+import org.citydb.model.property.Property;
 import org.citydb.model.util.matrix.Matrix;
 import org.citydb.model.walker.ModelWalker;
 
@@ -89,10 +73,38 @@ public class AffineTransformer {
         visitable.accept(processor);
     }
 
+    public void transform(Property<?> property) {
+        processor.walk(property);
+    }
+
     public void transform(Envelope envelope) {
         if (!envelope.isEmpty()) {
-            transform(envelope.getLowerCorner());
-            transform(envelope.getUpperCorner());
+            Envelope transformed = Envelope.empty();
+            boolean is3D = envelope.getVertexDimension() == 3;
+
+            Coordinate lowerCorner = envelope.getLowerCorner();
+            Coordinate upperCorner = envelope.getUpperCorner();
+            for (int x = 0; x < 2; x++) {
+                for (int y = 0; y < 2; y++) {
+                    for (int z = 0; z < (is3D ? 2 : 1); z++) {
+                        Coordinate corner = Coordinate.of(
+                                x == 0 ? lowerCorner.getX() : upperCorner.getX(),
+                                y == 0 ? lowerCorner.getY() : upperCorner.getY(),
+                                z == 0 ? lowerCorner.getZ() : upperCorner.getZ());
+                        transform(corner);
+                        transformed.include(corner);
+                    }
+                }
+            }
+
+            lowerCorner.setX(transformed.getLowerCorner().getX())
+                    .setY(transformed.getLowerCorner().getY());
+            upperCorner.setX(transformed.getUpperCorner().getX())
+                    .setY(transformed.getUpperCorner().getY());
+            if (is3D) {
+                lowerCorner.setZ(transformed.getLowerCorner().getZ());
+                upperCorner.setZ(transformed.getUpperCorner().getZ());
+            }
         }
     }
 
@@ -135,9 +147,7 @@ public class AffineTransformer {
         @Override
         public void visit(ImplicitGeometry implicitGeometry) {
             if (implicitGeometry.hasAppearances()) {
-                for (AppearanceProperty property : implicitGeometry.getAppearances().getAll()) {
-                    visit(property);
-                }
+                implicitGeometry.getAppearances().forEach(this::visit);
             }
         }
 

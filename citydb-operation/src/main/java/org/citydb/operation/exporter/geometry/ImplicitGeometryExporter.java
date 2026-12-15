@@ -1,28 +1,11 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter.geometry;
 
 import org.citydb.model.appearance.Appearance;
-import org.citydb.model.appearance.AppearanceDescriptor;
 import org.citydb.model.common.ExternalFile;
 import org.citydb.model.common.Name;
 import org.citydb.model.common.Namespaces;
@@ -42,44 +25,33 @@ import org.citydb.sqlbuilder.schema.Table;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.*;
-import java.util.stream.Collectors;
 
 public class ImplicitGeometryExporter extends DatabaseExporter {
-    private final Table implicitGeometry;
-    private final Select select;
     private final BlobExporter blobExporter;
     private final ExternalFileHelper externalFileHelper;
 
     public ImplicitGeometryExporter(ExportHelper helper) throws SQLException {
         super(helper);
-        implicitGeometry = tableHelper.getTable(org.citydb.database.schema.Table.IMPLICIT_GEOMETRY);
-        select = getBaseQuery();
+        Table implicitGeometry = tableHelper.getTable(org.citydb.database.schema.Table.IMPLICIT_GEOMETRY);
         blobExporter = new BlobExporter(implicitGeometry, "id", "library_object", helper);
         externalFileHelper = ExternalFileHelper.newInstance(helper)
                 .withRelativeOutputFolder(ExportConstants.LIBRARY_OBJECTS_DIR)
                 .withFileNamePrefix(ExportConstants.LIBRARY_OBJECTS_PREFIX)
                 .createUniqueFileNames(true);
-        stmt = helper.getConnection().prepareStatement(Select.of(select)
-                .where(implicitGeometry.column("id").eq(Placeholder.empty()))
-                .toSql());
+        stmt = helper.getConnection().prepareStatement(getQuery(implicitGeometry).toSql());
     }
 
-    private Select getBaseQuery() {
+    private Select getQuery(Table implicitGeometry) {
         Table geometryData = tableHelper.getTable(org.citydb.database.schema.Table.GEOMETRY_DATA);
         return Select.newInstance()
-                .select(implicitGeometry.columns("id", "mime_type", "mime_type_codespace", "reference_to_library",
-                        "relative_geometry_id"))
+                .select(implicitGeometry.columns("id", "objectid", "mime_type", "mime_type_codespace",
+                        "reference_to_library", "relative_geometry_id"))
                 .select(geometryData.columns("implicit_geometry", "geometry_properties", "feature_id"))
                 .from(implicitGeometry)
                 .leftJoin(geometryData).on(geometryData.column("id")
-                        .eq(implicitGeometry.column("relative_geometry_id")));
-    }
-
-    private Select getQuery(Set<Long> ids) {
-        return Select.of(select)
-                .where(operationHelper.in(implicitGeometry.column("id"), ids));
+                        .eq(implicitGeometry.column("relative_geometry_id")))
+                .where(operationHelper.inArray(implicitGeometry.column("id"), Placeholder.empty()));
     }
 
     public ImplicitGeometry doExport(long id) throws ExportException, SQLException {
@@ -87,21 +59,16 @@ public class ImplicitGeometryExporter extends DatabaseExporter {
                 .doExport(Collections.emptySet(), Collections.singleton(id))
                 .values();
 
-        stmt.setLong(1, id);
+        setLongArrayOrNull(1, List.of(id));
         try (ResultSet rs = stmt.executeQuery()) {
-            return doExport(appearances, rs).get(id);
+            return doExport(Map.of(id, appearances), rs).get(id);
         }
     }
 
-    public Map<Long, ImplicitGeometry> doExport(Set<Long> ids, Collection<Appearance> appearances) throws ExportException, SQLException {
-        if (ids.size() == 1) {
-            stmt.setLong(1, ids.iterator().next());
+    public Map<Long, ImplicitGeometry> doExport(Set<Long> ids, Map<Long, ? extends Collection<Appearance>> appearances) throws ExportException, SQLException {
+        if (!ids.isEmpty()) {
+            setLongArrayOrNull(1, ids);
             try (ResultSet rs = stmt.executeQuery()) {
-                return doExport(appearances, rs);
-            }
-        } else if (!ids.isEmpty()) {
-            try (Statement stmt = helper.getConnection().createStatement();
-                 ResultSet rs = stmt.executeQuery(getQuery(ids).toSql())) {
                 return doExport(appearances, rs);
             }
         } else {
@@ -109,14 +76,8 @@ public class ImplicitGeometryExporter extends DatabaseExporter {
         }
     }
 
-    private Map<Long, ImplicitGeometry> doExport(Collection<Appearance> appearances, ResultSet rs) throws ExportException, SQLException {
+    private Map<Long, ImplicitGeometry> doExport(Map<Long, ? extends Collection<Appearance>> appearancesById, ResultSet rs) throws ExportException, SQLException {
         Map<Long, ImplicitGeometry> implicitGeometries = new HashMap<>();
-        Map<Long, List<Appearance>> appearancesById = appearances.stream()
-                .filter(appearance -> appearance.getDescriptor()
-                        .map(AppearanceDescriptor::getImplicitGeometryId).isPresent())
-                .collect(Collectors.groupingBy(appearance -> appearance.getDescriptor()
-                        .map(AppearanceDescriptor::getImplicitGeometryId).orElse(0L)));
-
         while (rs.next()) {
             ImplicitGeometry implicitGeometry = null;
             long id = rs.getLong("id");
@@ -134,7 +95,10 @@ public class ImplicitGeometryExporter extends DatabaseExporter {
                     String mimeType = rs.getString("mime_type");
                     ExternalFile libraryObject = externalFileHelper.createExternalFile(id, uri, mimeType);
                     if (libraryObject != null) {
-                        blobExporter.addBatch(id, libraryObject);
+                        if (externalFileHelper.isWriteFiles()) {
+                            blobExporter.addBatch(id, libraryObject);
+                        }
+
                         implicitGeometry = ImplicitGeometry.of(libraryObject
                                 .setMimeType(mimeType)
                                 .setMimeTypeCodeSpace(rs.getString("mime_type_codespace")));
@@ -143,10 +107,18 @@ public class ImplicitGeometryExporter extends DatabaseExporter {
             }
 
             if (implicitGeometry != null) {
+                String objectId = rs.getString("objectid");
+                if (!rs.wasNull()) {
+                    implicitGeometry.setObjectId(objectId);
+                }
+
                 implicitGeometries.put(id, implicitGeometry);
-                for (Appearance appearance : appearancesById.getOrDefault(id, Collections.emptyList())) {
-                    implicitGeometry.addAppearance(
-                            AppearanceProperty.of(Name.of("appearance", Namespaces.APPEARANCE), appearance));
+                Collection<Appearance> appearances = appearancesById.get(id);
+                if (appearances != null) {
+                    for (Appearance appearance : appearances) {
+                        implicitGeometry.addAppearance(
+                                AppearanceProperty.of(Name.of("appearance", Namespaces.APPEARANCE), appearance));
+                    }
                 }
             }
         }

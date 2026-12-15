@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.importer.filter;
@@ -34,6 +18,13 @@ import java.util.List;
 import java.util.Objects;
 
 public class Filter implements org.citydb.io.reader.filter.Filter {
+    public static final Filter ACCEPT_ALL = new Filter() {
+        @Override
+        public Result test(Feature feature) {
+            return Result.ACCEPT;
+        }
+    };
+
     private final List<FilterPredicate> predicates;
     private final long startIndex;
     private final long limit;
@@ -76,16 +67,9 @@ public class Filter implements org.citydb.io.reader.filter.Filter {
         long startIndex = options.getCountLimit().flatMap(CountLimit::getStartIndex).orElse(0L);
         long limit = options.getCountLimit().flatMap(CountLimit::getLimit).orElse(Long.MAX_VALUE);
 
-        return new Filter(predicates, startIndex, limit);
-    }
-
-    public static Filter acceptAll() {
-        return new Filter() {
-            @Override
-            public Result test(Feature feature) {
-                return Result.ACCEPT;
-            }
-        };
+        return !predicates.isEmpty() || startIndex > 0 || limit < Long.MAX_VALUE
+                ? new Filter(predicates, startIndex, limit)
+                : Filter.ACCEPT_ALL;
     }
 
     public boolean isCountWithinLimit() {

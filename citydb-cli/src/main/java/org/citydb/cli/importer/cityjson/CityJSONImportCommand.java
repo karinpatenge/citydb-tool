@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.importer.cityjson;
@@ -24,6 +8,8 @@ package org.citydb.cli.importer.cityjson;
 import org.citydb.cli.ExecutionException;
 import org.citydb.cli.common.AppearanceOptions;
 import org.citydb.cli.common.Command;
+import org.citydb.cli.common.LodFilterOptions;
+import org.citydb.cli.common.LodMappingOptions;
 import org.citydb.cli.importer.ImportController;
 import org.citydb.config.ConfigException;
 import org.citydb.config.common.ConfigObject;
@@ -43,6 +29,12 @@ public class CityJSONImportCommand extends ImportController {
             description = "Map city objects from unsupported extensions onto generic city objects " +
                     "(default: ${DEFAULT-VALUE}).")
     private boolean mapUnknownObjects;
+
+    @CommandLine.ArgGroup(exclusive = false)
+    private LodMappingOptions lodMappingOptions;
+
+    @CommandLine.ArgGroup(exclusive = false)
+    private LodFilterOptions lodFilterOptions;
 
     @CommandLine.ArgGroup(exclusive = false)
     private AppearanceOptions appearanceOptions;
@@ -66,6 +58,14 @@ public class CityJSONImportCommand extends ImportController {
 
         if (Command.hasMatchedOption("--no-map-unknown-objects", commandSpec)) {
             options.setMapUnsupportedTypesToGenerics(mapUnknownObjects);
+        }
+
+        if (lodMappingOptions != null) {
+            options.setLodMapping(lodMappingOptions.toLodMappingOptions(options.getLodMapping().orElse(null)));
+        }
+
+        if (lodFilterOptions != null) {
+            options.setLodOptions(lodFilterOptions.toLodOptions(options.getLodOptions().orElse(null)));
         }
 
         if (appearanceOptions != null) {

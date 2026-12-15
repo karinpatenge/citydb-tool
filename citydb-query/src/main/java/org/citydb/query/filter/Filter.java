@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.filter;
@@ -24,6 +8,7 @@ package org.citydb.query.filter;
 import org.citydb.query.filter.encoding.FilterJSONParser;
 import org.citydb.query.filter.encoding.FilterParseException;
 import org.citydb.query.filter.encoding.FilterTextParser;
+import org.citydb.query.filter.encoding.PropertyResolver;
 import org.citydb.query.filter.operation.BooleanExpression;
 
 import java.util.Objects;
@@ -43,8 +28,20 @@ public class Filter {
         return ofParsed(FilterTextParser.newInstance().parse(text, BooleanExpression.class));
     }
 
+    public static Filter ofText(String text, PropertyResolver resolver) throws FilterParseException {
+        return ofParsed(FilterTextParser.newInstance()
+                .withPropertyResolver(resolver)
+                .parse(text, BooleanExpression.class));
+    }
+
     public static Filter ofJSON(Object json) throws FilterParseException {
         return ofParsed(FilterJSONParser.newInstance().parse(json, BooleanExpression.class));
+    }
+
+    public static Filter ofJSON(Object json, PropertyResolver resolver) throws FilterParseException {
+        return ofParsed(FilterJSONParser.newInstance()
+                .withPropertyResolver(resolver)
+                .parse(json, BooleanExpression.class));
     }
 
     private static Filter ofParsed(BooleanExpression expression) throws FilterParseException {

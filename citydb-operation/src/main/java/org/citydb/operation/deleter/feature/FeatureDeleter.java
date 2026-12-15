@@ -1,56 +1,35 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.deleter.feature;
 
-import com.alibaba.fastjson2.JSONObject;
+import org.citydb.core.json.Json;
 import org.citydb.operation.deleter.DeleteException;
 import org.citydb.operation.deleter.DeleteHelper;
 import org.citydb.operation.deleter.common.DatabaseDeleter;
 import org.citydb.operation.deleter.options.DeleteMode;
+import tools.jackson.databind.node.ObjectNode;
 
-import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Set;
 
 public class FeatureDeleter extends DatabaseDeleter {
-    private final JSONObject metadata = new JSONObject();
+    private final org.citydb.database.util.DeleteHelper deleteHelper;
+    private final ObjectNode metadata = Json.objectNode();
 
     public FeatureDeleter(DeleteHelper helper) throws SQLException {
         super(helper);
+        deleteHelper = adapter.getSchemaAdapter().getDeleteHelper(helper.getConnection());
         helper.getOptions().getReasonForUpdate().ifPresent(reasonForUpdate ->
                 metadata.put("reason_for_update", reasonForUpdate));
         helper.getOptions().getLineage().ifPresent(lineage ->
                 metadata.put("lineage", lineage));
         metadata.put("updating_person", helper.getOptions().getUpdatingPerson()
-                .orElseGet(helper.getAdapter().getConnectionDetails()::getUser));
-    }
-
-    @Override
-    protected PreparedStatement getDeleteStatement(Connection connection) throws SQLException {
-        return helper.getOptions().getMode() == DeleteMode.TERMINATE ?
-                connection.prepareCall("{call citydb_pkg.terminate_feature(?, ?, ?, ?)}") :
-                connection.prepareCall("{call citydb_pkg.delete_feature(?, ?)}");
+                .orElseGet(adapter.getConnectionDetails()::getUser));
     }
 
     public void deleteFeature(long id) throws DeleteException, SQLException {
@@ -61,17 +40,16 @@ public class FeatureDeleter extends DatabaseDeleter {
     protected void executeBatch(Set<Long> ids) throws SQLException {
         if (helper.getOptions().getMode() == DeleteMode.TERMINATE) {
             metadata.put("termination_date", helper.getOptions().getTerminationDate()
-                    .orElseGet(() -> OffsetDateTime.now().withNano(0)));
-
-            setLongArrayOrNull(1, ids);
-            stmt.setString(2, helper.getAdapter().getConnectionDetails().getSchema());
-            setJsonOrNull(3, metadata.toString());
-            stmt.setBoolean(4, helper.getOptions().isTerminateWithSubFeatures());
-            stmt.execute();
+                    .orElseGet(() -> OffsetDateTime.now().withNano(0))
+                    .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME));
+            deleteHelper.terminateFeatures(ids, metadata);
         } else {
-            setLongArrayOrNull(1, ids);
-            stmt.setString(2, helper.getAdapter().getConnectionDetails().getSchema());
-            stmt.execute();
+            deleteHelper.deleteFeatures(ids);
         }
+    }
+
+    @Override
+    public void close() throws SQLException {
+        deleteHelper.close();
     }
 }

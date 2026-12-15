@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.schema;
@@ -44,12 +28,12 @@ public enum Table {
     APPEAR_TO_SURFACE_DATA("appear_to_surface_data", Set.of(APPEARANCE, SURFACE_DATA)),
     SURFACE_DATA_MAPPING("surface_data_mapping", Set.of(GEOMETRY_DATA, SURFACE_DATA));
 
-    public final static EnumSet<Table> CONTENT_TABLES = EnumSet.of(FEATURE, PROPERTY, ADDRESS, GEOMETRY_DATA,
+    public static final EnumSet<Table> CONTENT_TABLES = EnumSet.of(FEATURE, PROPERTY, ADDRESS, GEOMETRY_DATA,
             IMPLICIT_GEOMETRY, APPEARANCE, APPEAR_TO_SURFACE_DATA, TEX_IMAGE, SURFACE_DATA, SURFACE_DATA_MAPPING);
-    public final static EnumSet<Table> METADATA_TABLES = EnumSet.of(ADE, CODELIST, DATABASE_SRS, CODELIST_ENTRY,
+    public static final EnumSet<Table> METADATA_TABLES = EnumSet.of(ADE, CODELIST, DATABASE_SRS, CODELIST_ENTRY,
             NAMESPACE, DATATYPE, OBJECTCLASS, FEATURE_CHANGELOG);
 
-    private final static Map<String, Table> tables = new HashMap<>();
+    private static final Map<String, Table> tables = new HashMap<>();
     private final String name;
     private final Set<Table> dependencies;
 
@@ -75,11 +59,11 @@ public enum Table {
     }
 
     public Set<Table> getDependencies(boolean transitive) {
-        return transitive ?
-                Arrays.stream(values())
-                        .filter(this::dependsOn)
-                        .collect(Collectors.toSet()) :
-                dependencies;
+        return transitive
+                ? Arrays.stream(values())
+                .filter(this::dependsOn)
+                .collect(Collectors.toSet())
+                : dependencies;
     }
 
     public boolean dependsOn(Table other) {

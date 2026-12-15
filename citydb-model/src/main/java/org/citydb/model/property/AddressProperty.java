@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.property;
@@ -26,13 +10,18 @@ import org.citydb.model.common.Child;
 import org.citydb.model.common.InlineOrByReferenceProperty;
 import org.citydb.model.common.Name;
 import org.citydb.model.feature.Feature;
+import org.citydb.model.util.CopySession;
 
 import java.util.Objects;
 import java.util.Optional;
 
-public class AddressProperty extends Property<AddressProperty> implements InlineOrByReferenceProperty<Address> {
+public final class AddressProperty extends Property<AddressProperty> implements InlineOrByReferenceProperty<Address, String> {
     private Address address;
     private String reference;
+
+    private AddressProperty(Name name) {
+        super(name);
+    }
 
     private AddressProperty(Name name, Address address) {
         super(name, DataType.ADDRESS_PROPERTY);
@@ -104,6 +93,20 @@ public class AddressProperty extends Property<AddressProperty> implements Inline
         } else {
             return false;
         }
+    }
+
+    @Override
+    protected AddressProperty createClone(CopySession session) {
+        return new AddressProperty(getName());
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        AddressProperty property = (AddressProperty) clone;
+        super.copyPropertiesTo(property, session);
+
+        property.address = property.asChild(copy(address, session));
+        property.reference = reference;
     }
 
     @Override

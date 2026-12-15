@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.writer;
@@ -32,8 +16,11 @@ import org.citydb.io.writer.FeatureWriter;
 import org.citydb.io.writer.WriteException;
 import org.citydb.io.writer.WriteOptions;
 import org.citydb.model.feature.Feature;
+import org.citydb.model.geometry.Coordinate;
 import org.citydb.model.geometry.ImplicitGeometry;
 import org.citygml4j.cityjson.CityJSONContext;
+import org.citygml4j.cityjson.CityJSONContextException;
+import org.citygml4j.cityjson.model.metadata.Metadata;
 import org.citygml4j.cityjson.writer.AbstractCityJSONWriter;
 import org.citygml4j.core.model.appearance.Appearance;
 import org.citygml4j.core.model.core.AbstractAppearanceProperty;
@@ -58,11 +45,17 @@ public class CityJSONWriter implements FeatureWriter, GlobalFeatureWriter {
     private volatile boolean shouldRun = true;
     private Throwable exception;
 
-    public CityJSONWriter(OutputFile file, WriteOptions options, CityGMLAdapterContext adapterContext, CityJSONContext cityJSONContext) throws WriteException {
+    public CityJSONWriter(OutputFile file, WriteOptions options, CityGMLAdapterContext context) throws WriteException {
         Objects.requireNonNull(file, "The output file must not be null.");
         Objects.requireNonNull(options, "The write options must not be null.");
-        Objects.requireNonNull(adapterContext, "CityGML adapter context must not be null.");
-        Objects.requireNonNull(cityJSONContext, "CityJSON context must not be null.");
+        Objects.requireNonNull(context, "The CityGML adapter context must not be null.");
+
+        CityJSONContext cityJSONContext;
+        try {
+            cityJSONContext = CityJSONContext.newInstance(context.getClass().getClassLoader());
+        } catch (CityJSONContextException e) {
+            throw new WriteException("Failed to create CityJSON context.", e);
+        }
 
         CityJSONFormatOptions formatOptions;
         try {
@@ -85,7 +78,7 @@ public class CityJSONWriter implements FeatureWriter, GlobalFeatureWriter {
         }
 
         service = ExecutorHelper.newFixedAndBlockingThreadPool(1, 100);
-        helpers = ThreadLocal.withInitial(() -> new ModelSerializerHelper(this, store, adapterContext)
+        helpers = ThreadLocal.withInitial(() -> new ModelSerializerHelper(this, store, context)
                 .initialize(options, formatOptions));
         countLatch = new CountLatch();
 
@@ -185,6 +178,27 @@ public class CityJSONWriter implements FeatureWriter, GlobalFeatureWriter {
                 throw new WriteException("Failed to preprocess global template geometries.", exception);
             }
         }
+    }
+
+    @Override
+    public void writeMetadata(org.citydb.io.writer.metadata.Metadata metadata) {
+        if (metadata == null) {
+            return;
+        }
+
+        Metadata target = writer.getMetadata();
+        metadata.getTitle().ifPresent(target::setTitle);
+
+        metadata.getExtent().ifPresent(extent -> {
+            Coordinate lowerCorner = extent.getLowerCorner();
+            Coordinate upperCorner = extent.getUpperCorner();
+            target.setGeographicalExtent(List.of(
+                    lowerCorner.getX(), lowerCorner.getY(), lowerCorner.getZ(),
+                    upperCorner.getX(), upperCorner.getY(), upperCorner.getZ()
+            ));
+        });
+
+        writer.withMetadata(target);
     }
 
     @Override

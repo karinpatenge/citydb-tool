@@ -1,37 +1,22 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.importer.util;
 
-import com.alibaba.fastjson2.JSONObject;
+import org.citydb.core.json.Json;
+import tools.jackson.databind.node.ObjectNode;
 
 public class SurfaceDataMapping {
-    private JSONObject textureMapping;
-    private JSONObject materialMapping;
-    private JSONObject worldToTextureMapping;
-    private JSONObject georeferencedTextureMapping;
+    private ObjectNode textureMapping;
+    private ObjectNode materialMapping;
+    private ObjectNode worldToTextureMapping;
+    private ObjectNode georeferencedTextureMapping;
 
-    JSONObject getOrCreateTextureMapping() {
+    ObjectNode getOrCreateTextureMapping() {
         if (textureMapping == null) {
-            textureMapping = new JSONObject();
+            textureMapping = Json.objectNode();
         }
 
         return textureMapping;
@@ -41,13 +26,13 @@ public class SurfaceDataMapping {
         return textureMapping != null && !textureMapping.isEmpty();
     }
 
-    public JSONObject getTextureMapping() {
+    public ObjectNode getTextureMapping() {
         return textureMapping;
     }
 
-    JSONObject getOrCreateMaterialMapping() {
+    ObjectNode getOrCreateMaterialMapping() {
         if (materialMapping == null) {
-            materialMapping = new JSONObject();
+            materialMapping = Json.objectNode();
         }
 
         return materialMapping;
@@ -57,13 +42,13 @@ public class SurfaceDataMapping {
         return materialMapping != null && !materialMapping.isEmpty();
     }
 
-    public JSONObject getMaterialMapping() {
+    public ObjectNode getMaterialMapping() {
         return materialMapping;
     }
 
-    JSONObject getOrCreateWorldToTextureMapping() {
+    ObjectNode getOrCreateWorldToTextureMapping() {
         if (worldToTextureMapping == null) {
-            worldToTextureMapping = new JSONObject();
+            worldToTextureMapping = Json.objectNode();
         }
 
         return worldToTextureMapping;
@@ -73,13 +58,13 @@ public class SurfaceDataMapping {
         return worldToTextureMapping != null && !worldToTextureMapping.isEmpty();
     }
 
-    public JSONObject getWorldToTextureMapping() {
+    public ObjectNode getWorldToTextureMapping() {
         return worldToTextureMapping;
     }
 
-    JSONObject getOrCreateGeoreferencedTextureMapping() {
+    ObjectNode getOrCreateGeoreferencedTextureMapping() {
         if (georeferencedTextureMapping == null) {
-            georeferencedTextureMapping = new JSONObject();
+            georeferencedTextureMapping = Json.objectNode();
         }
 
         return georeferencedTextureMapping;
@@ -89,7 +74,7 @@ public class SurfaceDataMapping {
         return georeferencedTextureMapping != null && !georeferencedTextureMapping.isEmpty();
     }
 
-    public JSONObject getGeoreferencedTextureMapping() {
+    public ObjectNode getGeoreferencedTextureMapping() {
         return georeferencedTextureMapping;
     }
 }

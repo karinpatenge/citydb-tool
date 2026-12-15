@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.writer;
@@ -54,10 +38,11 @@ public class CityGMLChunkWriter {
     private final CityGMLVersion version;
     private final XMLWriterFactory factory;
     private final Namespaces namespaces;
+    private final Object lock = new Object();
 
     private TransformerPipeline transformer;
     private CityModel cityModel;
-    private State state = State.INITIAL;
+    private volatile State state = State.INITIAL;
 
     private enum State {
         INITIAL,
@@ -180,9 +165,9 @@ public class CityGMLChunkWriter {
         if (feature instanceof AbstractCityObject) {
             return bufferMember(feature, CoreModule.of(version).getNamespaceURI(), "cityObjectMember");
         } else if (feature instanceof AbstractAppearance) {
-            return bufferMember(feature, version != CityGMLVersion.v3_0 ?
-                    AppearanceModule.of(version).getNamespaceURI() :
-                    CoreModule.of(version).getNamespaceURI(), "appearanceMember");
+            return bufferMember(feature, version != CityGMLVersion.v3_0
+                    ? AppearanceModule.of(version).getNamespaceURI()
+                    : CoreModule.of(version).getNamespaceURI(), "appearanceMember");
         } else if (version == CityGMLVersion.v3_0) {
             if (feature instanceof AbstractVersion) {
                 return bufferMember(feature, CoreModule.v3_0.getNamespaceURI(), "versionMember");
@@ -222,21 +207,34 @@ public class CityGMLChunkWriter {
         }
     }
 
-    void writeHeader() throws WriteException {
-        if (state != State.INITIAL) {
-            throw new WriteException("The document has already been started.");
-        }
+    void writeMetadata(CityModel metadata) throws WriteException {
+        synchronized (lock) {
+            if (state != State.INITIAL) {
+                throw new WriteException("Illegal to write metadata after features have been written.");
+            }
 
-        try {
-            SAXFragmentHandler fragmentHandler = new SAXFragmentHandler(writer, SAXFragmentHandler.Mode.HEADER);
-            XMLWriter writer = getWriter(fragmentHandler);
-            writer.writeStartDocument();
-            writer.writeObject(getCityModel(), namespaces);
-            writer.writeEndDocument();
-        } catch (XMLWriteException | ObjectSerializeException e) {
-            throw new WriteException("Caused by:", e);
-        } finally {
-            state = State.DOCUMENT_STARTED;
+            setCityModel(metadata);
+            writeHeader();
+        }
+    }
+
+    private void writeHeader() throws WriteException {
+        synchronized (lock) {
+            if (state != State.INITIAL) {
+                return;
+            }
+
+            try {
+                SAXFragmentHandler fragmentHandler = new SAXFragmentHandler(writer, SAXFragmentHandler.Mode.HEADER);
+                XMLWriter writer = getWriter(fragmentHandler);
+                writer.writeStartDocument();
+                writer.writeObject(getCityModel(), namespaces);
+                writer.writeEndDocument();
+            } catch (XMLWriteException | ObjectSerializeException e) {
+                throw new WriteException("Caused by:", e);
+            } finally {
+                state = State.DOCUMENT_STARTED;
+            }
         }
     }
 

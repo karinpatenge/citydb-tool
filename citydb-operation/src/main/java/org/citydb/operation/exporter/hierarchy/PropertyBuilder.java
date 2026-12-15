@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter.hierarchy;
@@ -29,12 +13,15 @@ import org.citydb.model.geometry.ImplicitGeometry;
 import org.citydb.model.property.*;
 import org.citydb.operation.exporter.ExportHelper;
 import org.citydb.operation.exporter.property.PropertyStub;
+import org.citydb.operation.exporter.util.ImplicitGeometryRegistry;
 
 public class PropertyBuilder {
     private final ExportHelper helper;
+    private final ImplicitGeometryRegistry implicitGeometryRegistry;
 
     PropertyBuilder(ExportHelper helper) {
         this.helper = helper;
+        implicitGeometryRegistry = helper.getImplicitGeometryRegistry();
     }
 
     Property<?> build(PropertyStub propertyStub, Hierarchy hierarchy) {
@@ -64,10 +51,10 @@ public class PropertyBuilder {
     private FeatureProperty buildFeatureProperty(PropertyStub propertyStub, Hierarchy hierarchy) {
         Feature feature = hierarchy.getFeature(propertyStub.getFeatureId());
         if (feature != null) {
-            return propertyStub.getRelationType() == RelationType.RELATES || helper.lookupAndPut(feature) ?
-                    FeatureProperty.of(propertyStub.getName(), feature.getOrCreateObjectId(),
-                            propertyStub.getRelationType()) :
-                    FeatureProperty.of(propertyStub.getName(), feature, propertyStub.getRelationType());
+            return propertyStub.getRelationType() == RelationType.RELATES || helper.lookupAndPut(feature)
+                    ? FeatureProperty.of(propertyStub.getName(), feature.getOrCreateObjectId(),
+                    propertyStub.getRelationType())
+                    : FeatureProperty.of(propertyStub.getName(), feature, propertyStub.getRelationType());
         }
 
         return null;
@@ -75,19 +62,29 @@ public class PropertyBuilder {
 
     private GeometryProperty buildGeometryProperty(PropertyStub propertyStub, Hierarchy hierarchy) {
         Geometry<?> geometry = hierarchy.getGeometry(propertyStub.getGeometryId());
-        return geometry != null ?
-                GeometryProperty.of(propertyStub.getName(), geometry)
-                        .setLod(propertyStub.getLod()) :
-                null;
+        return geometry != null
+                ? GeometryProperty.of(propertyStub.getName(), geometry)
+                .setLod(propertyStub.getLod())
+                : null;
     }
 
     private ImplicitGeometryProperty buildImplicitGeometryProperty(PropertyStub propertyStub, Hierarchy hierarchy) {
+        ImplicitGeometryProperty property = null;
         ImplicitGeometry implicitGeometry = hierarchy.getImplicitGeometry(propertyStub.getImplicitGeometryId());
         if (implicitGeometry != null) {
-            ImplicitGeometryProperty property = helper.lookupAndPut(implicitGeometry) ?
-                    ImplicitGeometryProperty.of(propertyStub.getName(), implicitGeometry.getOrCreateObjectId()) :
-                    ImplicitGeometryProperty.of(propertyStub.getName(), implicitGeometry);
+            property = helper.lookupAndPut(implicitGeometry)
+                    ? ImplicitGeometryProperty.asReference(propertyStub.getName(), implicitGeometry)
+                    : ImplicitGeometryProperty.of(propertyStub.getName(), implicitGeometry);
+        } else {
+            ImplicitGeometryRegistry.Metadata metadata = implicitGeometryRegistry.getMetadata(
+                    propertyStub.getImplicitGeometryId());
+            if (metadata != null) {
+                property = ImplicitGeometryProperty.of(propertyStub.getName(),
+                        ImplicitGeometryReference.of(metadata.objectId(), metadata.descriptor()));
+            }
+        }
 
+        if (property != null) {
             if (propertyStub.getArrayValue() != null) {
                 property.setTransformationMatrix(propertyStub.getArrayValue().getValues().stream()
                         .filter(Value::isDouble)
@@ -95,26 +92,26 @@ public class PropertyBuilder {
                         .toList());
             }
 
-            return property.setReferencePoint(propertyStub.getReferencePoint())
+            property.setReferencePoint(propertyStub.getReferencePoint())
                     .setLod(propertyStub.getLod());
         }
 
-        return null;
+        return property;
     }
 
     private AppearanceProperty buildAppearanceProperty(PropertyStub propertyStub, Hierarchy hierarchy) {
         Appearance appearance = hierarchy.getAppearance(propertyStub.getAppearanceId());
-        return appearance != null ?
-                AppearanceProperty.of(propertyStub.getName(), appearance) :
-                null;
+        return appearance != null
+                ? AppearanceProperty.of(propertyStub.getName(), appearance)
+                : null;
     }
 
     private AddressProperty buildAddressProperty(PropertyStub propertyStub, Hierarchy hierarchy) {
         Address address = hierarchy.getAddress(propertyStub.getAddressId());
         if (address != null) {
-            return helper.lookupAndPut(address) ?
-                    AddressProperty.of(propertyStub.getName(), address.getOrCreateObjectId()) :
-                    AddressProperty.of(propertyStub.getName(), address);
+            return helper.lookupAndPut(address)
+                    ? AddressProperty.of(propertyStub.getName(), address.getOrCreateObjectId())
+                    : AddressProperty.of(propertyStub.getName(), address);
         }
 
         return null;

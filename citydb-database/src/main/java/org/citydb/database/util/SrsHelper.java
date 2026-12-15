@@ -1,52 +1,124 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.util;
 
+import org.citydb.config.common.SrsReference;
+import org.citydb.core.exception.UncheckedException;
 import org.citydb.database.adapter.DatabaseAdapter;
+import org.citydb.database.srs.SpatialReference;
+import org.citydb.database.srs.SpatialReferenceType;
 import org.citydb.database.srs.SrsException;
 import org.citydb.database.srs.SrsUnit;
 import org.geotools.api.referencing.crs.CoordinateReferenceSystem;
 import org.geotools.measure.Units;
 
 import javax.measure.Unit;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public class SrsHelper {
-    private final DatabaseAdapter adapter;
-    private final Pattern httpPattern = Pattern.compile(
+public abstract class SrsHelper {
+    private static final Pattern HTTP_PATTERN = Pattern.compile(
             "https?://www.opengis.net/def/crs/([^/]+?)/[^/]+?/([^/]+?)(?:/.*)?", Pattern.CASE_INSENSITIVE);
-    private final Pattern urnPattern = Pattern.compile(
+    private static final Pattern URN_PATTERN = Pattern.compile(
             "urn:ogc:def:crs(?:,crs)?:([^:]+?):[^:]*?:([^,]+?)(?:,.*)?", Pattern.CASE_INSENSITIVE);
-    private final Pattern epsgPattern = Pattern.compile("EPSG:([0-9]+)", Pattern.CASE_INSENSITIVE);
-    private final Matcher matcher = Pattern.compile("").matcher("");
+    private static final Pattern EPSG_PATTERN = Pattern.compile("EPSG:([0-9]+)", Pattern.CASE_INSENSITIVE);
 
-    private SrsHelper(DatabaseAdapter adapter) {
+    protected final DatabaseAdapter adapter;
+    private final Map<String, Integer> identifiers = new ConcurrentHashMap<>();
+    private final Map<String, SpatialReference> spatialReferences = new ConcurrentHashMap<>();
+
+    protected SrsHelper(DatabaseAdapter adapter) {
         this.adapter = adapter;
     }
 
-    public static SrsHelper newInstance(DatabaseAdapter adapter) {
-        return new SrsHelper(adapter);
+    public abstract Optional<SpatialReference> getDatabaseSrs(String schemaName, Connection connection) throws SQLException;
+
+    protected abstract SpatialReference getSpatialReference(int srid, String identifier, Connection connection) throws SQLException;
+
+    protected abstract SpatialReferenceType getSpatialReferenceType(String type);
+
+    public SpatialReference getSpatialReference(int srid) throws SrsException, SQLException {
+        return getSpatialReference(srid, getDefaultIdentifier(srid));
+    }
+
+    public SpatialReference getSpatialReference(String identifier) throws SrsException, SQLException {
+        return getSpatialReference(parseSRID(identifier), identifier);
+    }
+
+    public SpatialReference getSpatialReference(int srid, String identifier) throws SrsException, SQLException {
+        SpatialReference databaseSrs = adapter.getDatabaseMetadata().getSpatialReference();
+        String key = srid + "/" + identifier;
+
+        if (srid == databaseSrs.getSRID()) {
+            if (identifier == null || databaseSrs.getIdentifier().equals(identifier)) {
+                return databaseSrs;
+            }
+
+            return spatialReferences.computeIfAbsent(key, k -> SpatialReference.of(
+                    srid,
+                    databaseSrs.getType(),
+                    databaseSrs.getName(),
+                    identifier,
+                    databaseSrs.getWKT()));
+        }
+
+        try {
+            return spatialReferences.computeIfAbsent(key, k -> {
+                try {
+                    return loadSpatialReference(srid, identifier);
+                } catch (Exception e) {
+                    throw UncheckedException.wrap(e);
+                }
+            });
+        } catch (Exception e) {
+            throw UncheckedException.unwrap(e, SrsException.class, SQLException.class);
+        }
+    }
+
+    public Optional<SpatialReference> getSpatialReference(SrsReference reference) throws SrsException, SQLException {
+        if (reference != null) {
+            if (reference.getSRID().isPresent()) {
+                return Optional.of(getSpatialReference(reference.getSRID().get(),
+                        reference.getIdentifier().orElse(null)));
+            } else if (reference.getIdentifier().isPresent()) {
+                return Optional.of(getSpatialReference(reference.getIdentifier().get()));
+            }
+        }
+
+        return Optional.empty();
+    }
+
+    private SpatialReference loadSpatialReference(int srid, String identifier) throws SrsException, SQLException {
+        try (Connection connection = adapter.getPool().getConnection()) {
+            SpatialReference srs = getSpatialReference(srid, identifier, connection);
+            if (srs == null) {
+                throw new SrsException("The SRID " + srid + " is not supported by the database.");
+            }
+
+            return srs;
+        }
+    }
+
+    public Optional<SpatialReference> getSpatialReference(org.citydb.model.geometry.SrsReference reference) throws SrsException, SQLException {
+        if (reference != null) {
+            if (reference.getSRID().isPresent()) {
+                return Optional.of(getSpatialReference(reference.getSRID().get(),
+                        reference.getSrsIdentifier().orElse(null)));
+            } else if (reference.getSrsIdentifier().isPresent()) {
+                return Optional.of(getSpatialReference(reference.getSrsIdentifier().get()));
+            }
+        }
+
+        return Optional.empty();
     }
 
     public String getDefaultIdentifier(int srid) {
@@ -54,27 +126,34 @@ public class SrsHelper {
     }
 
     public int parseSRID(String identifier) throws SrsException {
-        int code = 0;
-        if (identifier != null && !identifier.isEmpty()) {
-            String candidate = identifier.toLowerCase(Locale.ROOT);
-            if (candidate.startsWith("http")) {
-                code = parseHttpSchema(identifier);
-            } else if (candidate.startsWith("urn")) {
-                code = parseUrnSchema(identifier);
-            } else if (candidate.startsWith("epsg")) {
-                code = parseEpsgSchema(identifier);
-            }
+        if (identifier == null || identifier.isEmpty()) {
+            throw new SrsException("Unknown SRS identifier schema '" + identifier + "'.");
         }
 
-        if (code != 0) {
-            return code;
-        } else {
-            throw new SrsException("Unknown SRS identifier schema '" + identifier + "'.");
+        try {
+            return identifiers.computeIfAbsent(identifier, k -> {
+                try {
+                    String candidate = k.toLowerCase(Locale.ROOT);
+                    if (candidate.startsWith("http")) {
+                        return parseHttpSchema(k);
+                    } else if (candidate.startsWith("urn")) {
+                        return parseUrnSchema(k);
+                    } else if (candidate.startsWith("epsg")) {
+                        return parseEpsgSchema(k);
+                    }
+
+                    throw new SrsException("Unknown SRS identifier schema '" + k + "'.");
+                } catch (SrsException e) {
+                    throw UncheckedException.wrap(e);
+                }
+            });
+        } catch (Exception e) {
+            throw UncheckedException.unwrap(e, SrsException.class);
         }
     }
 
     private int parseHttpSchema(String identifier) throws SrsException {
-        matcher.reset(identifier).usePattern(httpPattern);
+        Matcher matcher = HTTP_PATTERN.matcher(identifier);
         if (matcher.matches()) {
             String code = matcher.group(2);
             if (code.equalsIgnoreCase("CRS84")) {
@@ -90,17 +169,17 @@ public class SrsHelper {
     }
 
     private int parseUrnSchema(String identifier) throws SrsException {
-        matcher.reset(identifier).usePattern(urnPattern);
-        return matcher.matches() ?
-                parseCode(matcher.group(2), identifier) :
-                0;
+        Matcher matcher = URN_PATTERN.matcher(identifier);
+        return matcher.matches()
+                ? parseCode(matcher.group(2), identifier)
+                : 0;
     }
 
     private int parseEpsgSchema(String identifier) throws SrsException {
-        matcher.reset(identifier).usePattern(epsgPattern);
-        return matcher.matches() ?
-                parseCode(matcher.group(1), identifier) :
-                0;
+        Matcher matcher = EPSG_PATTERN.matcher(identifier);
+        return matcher.matches()
+                ? parseCode(matcher.group(1), identifier)
+                : 0;
     }
 
     private int parseCode(String code, String identifier) throws SrsException {

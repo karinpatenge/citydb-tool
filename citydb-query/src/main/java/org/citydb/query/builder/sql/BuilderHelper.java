@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.builder.sql;
@@ -30,6 +14,7 @@ import org.citydb.database.srs.SrsException;
 import org.citydb.database.util.OperationHelper;
 import org.citydb.database.util.SpatialOperationHelper;
 import org.citydb.model.common.PrefixedName;
+import org.citydb.model.feature.Validity;
 import org.citydb.model.geometry.SpatialObject;
 import org.citydb.query.Query;
 import org.citydb.query.builder.QueryBuildException;
@@ -46,11 +31,15 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 public class BuilderHelper {
+    static final String ROW_NUMBER_ALIAS = "rn";
     private final DatabaseAdapter adapter;
     private final SchemaPathBuilder schemaPathBuilder;
     private final FeatureTypesBuilder featureTypesBuilder;
     private final FilterBuilder filterBuilder;
     private final SqlContextBuilder contextBuilder;
+    private final ValidityBuilder validityBuilder;
+    private Validity validity;
+    private SqlContext rootContext;
 
     private BuilderHelper(DatabaseAdapter adapter) {
         this.adapter = Objects.requireNonNull(adapter, "The database adapter must not be null.");
@@ -58,6 +47,7 @@ public class BuilderHelper {
         featureTypesBuilder = FeatureTypesBuilder.of(this);
         filterBuilder = FilterBuilder.of(this);
         contextBuilder = SqlContextBuilder.of(filterBuilder, this);
+        validityBuilder = ValidityBuilder.of(this);
     }
 
     static BuilderHelper of(DatabaseAdapter adapter) {
@@ -84,6 +74,23 @@ public class BuilderHelper {
         return contextBuilder;
     }
 
+    ValidityBuilder getValidityBuilder() {
+        return validityBuilder;
+    }
+
+    Validity getValidity() {
+        return validity;
+    }
+
+    SqlContext getRootContext() {
+        return rootContext;
+    }
+
+    void setValidity(Validity validity, SqlContext rootContext) {
+        this.validity = validity;
+        this.rootContext = rootContext;
+    }
+
     OperationHelper getOperationHelper() {
         return adapter.getSchemaAdapter().getOperationHelper();
     }
@@ -105,13 +112,13 @@ public class BuilderHelper {
     }
 
     boolean matches(org.citydb.database.schema.Table schemaTable, Table table) throws QueryBuildException {
-        Table candidate = table.isLateral() ?
-                table.getQueryExpression()
-                        .filter(Select.class::isInstance)
-                        .map(Select.class::cast)
-                        .map(select -> select.getFrom().get(0))
-                        .orElseThrow(() -> new QueryBuildException("Failed to access inner table of lateral query.")) :
-                table;
+        Table candidate = table.isLateral()
+                ? table.getQueryExpression()
+                .filter(Select.class::isInstance)
+                .map(Select.class::cast)
+                .map(select -> select.getFrom().get(0))
+                .orElseThrow(() -> new QueryBuildException("Failed to access inner table of lateral query."))
+                : table;
 
         return schemaTable.getName().equals(candidate.getName());
     }
@@ -144,17 +151,17 @@ public class BuilderHelper {
     }
 
     SpatialReference getSpatialReference(SrsReference reference) throws SrsException, SQLException {
-        return adapter.getGeometryAdapter().getSpatialReference(reference)
+        return adapter.getGeometryAdapter().getSrsHelper().getSpatialReference(reference)
                 .orElse(adapter.getDatabaseMetadata().getSpatialReference());
     }
 
     SpatialObject getSpatialLiteral(BuildResult operand) {
-        return operand.getExpression() instanceof Placeholder placeholder ?
-                placeholder.getValue()
-                        .filter(SpatialObject.class::isInstance)
-                        .map(SpatialObject.class::cast)
-                        .orElse(null) :
-                null;
+        return operand.getExpression() instanceof Placeholder placeholder
+                ? placeholder.getValue()
+                .filter(SpatialObject.class::isInstance)
+                .map(SpatialObject.class::cast)
+                .orElse(null)
+                : null;
     }
 
     int getOrSetSRID(SpatialObject object, SpatialReference filterSrs) {

@@ -1,27 +1,10 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.builder.sql;
 
-import org.citydb.database.schema.*;
 import org.citydb.query.builder.QueryBuildException;
 import org.citydb.query.builder.common.Type;
 import org.citydb.query.builder.schema.Node;
@@ -34,6 +17,7 @@ import org.citydb.query.filter.operation.ComparisonOperator;
 import org.citydb.query.filter.operation.IsNull;
 import org.citydb.sqlbuilder.common.SqlObject;
 import org.citydb.sqlbuilder.common.SqlWalker;
+import org.citydb.sqlbuilder.join.Joins;
 import org.citydb.sqlbuilder.literal.Placeholder;
 import org.citydb.sqlbuilder.literal.ScalarExpression;
 import org.citydb.sqlbuilder.literal.StringLiteral;
@@ -61,24 +45,19 @@ public class ComparisonPredicateBuilder {
     }
 
     BuildResult build(ComparisonPredicate predicate, Select select, SqlContext context, boolean negate) throws QueryBuildException {
-        if (predicate instanceof BinaryComparisonPredicate binaryComparisonPredicate) {
-            return build(binaryComparisonPredicate, select, context, negate);
-        } else if (predicate instanceof Between between) {
-            return build(between, select, context, negate);
-        } else if (predicate instanceof org.citydb.query.filter.operation.In in) {
-            return build(in, select, context, negate);
-        } else if (predicate instanceof IsNull isNull) {
-            return build(isNull, select, context, negate);
-        } else if (predicate instanceof org.citydb.query.filter.operation.Like like) {
-            return build(like, select, context, negate);
-        } else {
-            throw new QueryBuildException("Unsupported comparison predicate.");
-        }
+        return switch (predicate) {
+            case BinaryComparisonPredicate binaryComparisonPredicate ->
+                    build(binaryComparisonPredicate, select, context, negate);
+            case Between between -> build(between, select, context, negate);
+            case org.citydb.query.filter.operation.In in -> build(in, select, context, negate);
+            case IsNull isNull -> build(isNull, select, context, negate);
+            case org.citydb.query.filter.operation.Like like -> build(like, select, context, negate);
+        };
     }
 
     private BuildResult build(BinaryComparisonPredicate predicate, Select select, SqlContext context, boolean negate) throws QueryBuildException {
-        BuildResult leftOperand = filterBuilder.build(predicate.getLeftOperand(), select, context, negate);
-        BuildResult rightOperand = filterBuilder.build(predicate.getRightOperand(), select, context, negate);
+        BuildResult leftOperand = filterBuilder.build(predicate.getLeftOperand(), select, context);
+        BuildResult rightOperand = filterBuilder.build(predicate.getRightOperand(), select, context);
 
         helper.cast(leftOperand, rightOperand);
         leftOperand.requireType(Type.SCALAR_TYPES, () -> "A value of type '" + leftOperand.getType() +
@@ -108,9 +87,9 @@ public class ComparisonPredicateBuilder {
     }
 
     private BuildResult build(Between between, Select select, SqlContext context, boolean negate) throws QueryBuildException {
-        BuildResult operand = filterBuilder.build(between.getOperand(), select, context, negate);
-        BuildResult lowerBound = filterBuilder.build(between.getLowerBound(), select, context, negate);
-        BuildResult upperBound = filterBuilder.build(between.getUpperBound(), select, context, negate);
+        BuildResult operand = filterBuilder.build(between.getOperand(), select, context);
+        BuildResult lowerBound = filterBuilder.build(between.getLowerBound(), select, context);
+        BuildResult upperBound = filterBuilder.build(between.getUpperBound(), select, context);
 
         operand.requireType(Type.NUMERIC_TYPES, () -> "A value of type '" + operand.getType() +
                 "' cannot be used as operand of a between predicate.");
@@ -132,14 +111,14 @@ public class ComparisonPredicateBuilder {
     }
 
     private BuildResult build(org.citydb.query.filter.operation.In in, Select select, SqlContext context, boolean negate) throws QueryBuildException {
-        BuildResult operand = filterBuilder.build(in.getOperand(), select, context, negate);
+        BuildResult operand = filterBuilder.build(in.getOperand(), select, context);
         List<BuildResult> values = new ArrayList<>(in.getValues().size());
         for (Expression expression : in.getValues()) {
-            values.add(filterBuilder.build(expression, select, context, negate));
+            values.add(filterBuilder.build(expression, select, context));
         }
 
         helper.cast(values);
-        helper.cast(operand, values.get(0));
+        helper.cast(operand, values.getFirst());
 
         operand.requireType(Type.SCALAR_TYPES, () -> "A value of type '" + operand.getType() +
                 "' cannot be used as operand of an in predicate.");
@@ -148,7 +127,7 @@ public class ComparisonPredicateBuilder {
                     "' cannot be used as value of an in predicate.");
         }
 
-        if (operand.getType() != values.get(0).getType()) {
+        if (operand.getType() != values.getFirst().getType()) {
             throw new QueryBuildException("Type mismatch between the operand and values of an in predicate.");
         } else if (values.size() > 1) {
             Set<Type> types = values.stream()
@@ -169,24 +148,19 @@ public class ComparisonPredicateBuilder {
                 && values.size() == valueExpressions.size()) {
             negate = negate ^ in.getOperator() == ComparisonOperator.NOT_IN;
             values.add(operand);
-            return valueExpressions.size() == 1 ?
-                    BuildResult.of(Operators.eq(operandExpression, valueExpressions.get(0), negate), values) :
-                    BuildResult.of(In.of(operandExpression, valueExpressions, negate), values);
+            return valueExpressions.size() == 1
+                    ? BuildResult.of(Operators.eq(operandExpression, valueExpressions.getFirst(), negate), values)
+                    : BuildResult.of(In.of(operandExpression, valueExpressions, negate), values);
         } else {
             throw new QueryBuildException("Failed to build in predicate.");
         }
     }
 
     private BuildResult build(IsNull isNull, Select select, SqlContext context, boolean negate) throws QueryBuildException {
-        BuildResult operand = filterBuilder.build(isNull.getOperand(), select, context, negate, false);
+        BuildResult operand = filterBuilder.build(isNull.getOperand(), select, context, false, false);
         negate = negate ^ isNull.getOperator() == ComparisonOperator.IS_NOT_NULL;
 
         if (operand.isSetPropertyRef()) {
-            if (operand.getPropertyRef().getFilter().isPresent()) {
-                throw new QueryBuildException("Predicates on the last step of the property reference of an " +
-                        "isNull predicate are not supported.");
-            }
-
             Node node;
             try {
                 node = helper.getSchemaPathBuilder().build(operand.getPropertyRef(), context.getSchemaPath(), false);
@@ -194,60 +168,22 @@ public class ComparisonPredicateBuilder {
                 throw new QueryBuildException("Failed to build property reference.", e);
             }
 
-            Node last = node.last();
-            if (last.getSchemaObject() instanceof ValueObject valueObject
-                    && valueObject.getValue().flatMap(Value::getColumn).isPresent()) {
-                operand.update(helper.getContextBuilder().build(node, select, context));
+            operand.update(helper.getContextBuilder().build(node, select, context, Joins.INNER_JOIN));
+            if (operand.isSetExpression()) {
                 return BuildResult.of(Operators.isNull(operand.getExpression(), negate), operand);
+            } else if (select.getJoins().isEmpty()) {
+                return BuildResult.of(Placeholder.of(negate), Type.BOOLEAN, operand);
             } else {
-                SqlContext subQueryContext = SqlContext.of(context, helper);
-                Select subQuery = Select.newInstance()
-                        .select(subQueryContext.getTable().column("id"))
-                        .from(subQueryContext.getTable());
-
-                if (subQueryContext.getSchemaObject() instanceof FeatureType featureType
-                        && helper.matches(Table.FEATURE, subQueryContext.getTable())) {
-                    helper.getFeatureTypesBuilder().build(featureType, subQuery, subQueryContext);
-                }
-
-                SqlContext propertyContext = helper.getContextBuilder().build(
-                        operand.getPropertyRef(), subQuery, subQueryContext, false);
-                Joinable joinable = last.upStream()
-                        .map(Node::getSchemaObject)
-                        .filter(Joinable.class::isInstance)
-                        .map(Joinable.class::cast)
-                        .filter(candidate -> candidate.getJoin().isPresent() || candidate.getJoinTable().isPresent())
-                        .findAny().orElse(null);
-                if (joinable != null) {
-                    org.citydb.sqlbuilder.schema.Table table = propertyContext.getTable();
-                    if (joinable.getJoin().isPresent()) {
-                        Join join = joinable.getJoin().get();
-                        subQuery.where(helper.matches(join.getTable(), table) ?
-                                table.column(join.getToColumn()).isNull() :
-                                table.column(join.getFromColumn()).isNull());
-                    } else if (joinable.getJoinTable().isPresent()) {
-                        JoinTable joinTable = joinable.getJoinTable().get();
-                        subQuery.where(helper.matches(joinTable.getTargetJoin().getTable(), table) ?
-                                table.column(joinTable.getTargetJoin().getToColumn()).isNull() :
-                                table.column(joinTable.getSourceJoin().getFromColumn()).isNull());
-                    }
-                } else {
-                    subQuery.where(propertyContext.getTable().column("id").isNull());
-                }
-
-                propertyContext.getAndResetPredicates()
-                        .forEach(subQuery::where);
-
-                return BuildResult.of(In.of(context.getTable().column("id"), List.of(subQuery), negate));
+                return BuildResult.of(null, operand);
             }
         } else {
-            return BuildResult.of(Operators.isNull(operand.getExpression(), negate));
+            return BuildResult.of(Operators.isNull(operand.getExpression(), negate), operand);
         }
     }
 
     private BuildResult build(org.citydb.query.filter.operation.Like like, Select select, SqlContext context, boolean negate) throws QueryBuildException {
-        BuildResult operand = filterBuilder.build(like.getOperand(), select, context, negate);
-        BuildResult pattern = filterBuilder.build(like.getPattern(), select, context, negate, false);
+        BuildResult operand = filterBuilder.build(like.getOperand(), select, context);
+        BuildResult pattern = filterBuilder.build(like.getPattern(), select, context, false, false);
 
         operand.cast(Type.STRING, helper);
         operand.requireType(Type.STRING, () -> "A value of type '" + operand.getType() +
@@ -259,9 +195,9 @@ public class ComparisonPredicateBuilder {
                 && pattern.getExpression() instanceof ScalarExpression patternExpression) {
             negate = negate ^ like.getOperator() == ComparisonOperator.NOT_LIKE;
             return BuildResult.of(Like.of(operand.getExpression(), patternExpression,
-                    containsEscapeCharacter(patternExpression) ?
-                            StringLiteral.of(org.citydb.query.filter.operation.Like.ESCAPE_CHAR) :
-                            null,
+                    containsEscapeCharacter(patternExpression)
+                            ? StringLiteral.of(org.citydb.query.filter.operation.Like.ESCAPE_CHAR)
+                            : null,
                     negate), operand);
         } else {
             throw new QueryBuildException("Failed to build like predicate.");

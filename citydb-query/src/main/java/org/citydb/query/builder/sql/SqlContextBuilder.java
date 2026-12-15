@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.builder.sql;
@@ -42,16 +26,12 @@ import org.citydb.sqlbuilder.operation.Operators;
 import org.citydb.sqlbuilder.query.Select;
 import org.citydb.sqlbuilder.query.Window;
 import org.citydb.sqlbuilder.schema.Table;
-import org.citydb.sqlbuilder.schema.WildcardColumn;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Optional;
+import java.util.*;
 
 public class SqlContextBuilder {
     private final FilterBuilder filterBuilder;
     private final BuilderHelper helper;
-    private String joinType = Joins.LEFT_JOIN;
 
     private SqlContextBuilder(FilterBuilder filterBuilder, BuilderHelper helper) {
         this.filterBuilder = filterBuilder;
@@ -62,36 +42,32 @@ public class SqlContextBuilder {
         return new SqlContextBuilder(filterBuilder, helper);
     }
 
-    SqlContextBuilder useLeftJoins(boolean useLeftJoins) {
-        joinType = useLeftJoins ? Joins.LEFT_JOIN : Joins.INNER_JOIN;
-        return this;
+    SqlContext build(PropertyRef propertyRef, Select select, SqlContext context, String joinType) throws QueryBuildException {
+        return build(propertyRef, select, context, joinType, false);
     }
 
-    SqlContext build(PropertyRef propertyRef, Select select, SqlContext context) throws QueryBuildException {
-        return build(propertyRef, select, context, false);
-    }
-
-    SqlContext build(PropertyRef propertyRef, Select select, SqlContext context, boolean resolveValue) throws QueryBuildException {
+    SqlContext build(PropertyRef propertyRef, Select select, SqlContext context, String joinType, boolean resolveValue) throws QueryBuildException {
         try {
             return build(helper.getSchemaPathBuilder()
-                    .build(propertyRef, context.getSchemaPath(), resolveValue), select, context);
+                    .build(propertyRef, context.getSchemaPath(), resolveValue), select, context, joinType);
         } catch (SchemaPathException e) {
             throw new QueryBuildException("Failed to build property reference.", e);
         }
     }
 
-    SqlContext build(Node node, Select select, SqlContext context) throws QueryBuildException {
+    SqlContext build(Node node, Select select, SqlContext context, String joinType) throws QueryBuildException {
         if (node.getName().equals(context.getName())
                 && node.getPredicate().isEmpty()) {
             node = node.getChild().orElse(null);
         }
 
-        return node != null ? buildPath(node, select, context) : context;
+        return node != null ? buildPath(node, select, context, joinType) : context;
     }
 
-    private SqlContext buildPath(Node node, Select select, SqlContext context) throws QueryBuildException {
+    private SqlContext buildPath(Node node, Select select, SqlContext context, String joinType) throws QueryBuildException {
         Table table = context.getTable();
         List<BooleanExpression> predicates = new ArrayList<>();
+        Map<Node, List<Predicate>> nodePredicates = resolvePredicates(node);
 
         do {
             SqlContext subContext = context.getSubContext(node);
@@ -109,9 +85,9 @@ public class SqlContextBuilder {
                     throw new QueryBuildException("Expected table " + geometry.getTable().getName() +
                             " as context for " + geometry + " but found " + table.getName() + ".");
                 } else if (node.getSchemaObject() instanceof Property property) {
-                    table = build(property, select, table, node, useLateral, predicates);
+                    table = build(property, select, table, node, joinType, useLateral, predicates);
                 } else if (node.getSchemaObject() instanceof GenericAttribute attribute) {
-                    table = build(attribute, select, table, useLateral);
+                    table = build(attribute, select, table, joinType, useLateral);
                 }
 
                 subContext = SqlContext.of(node, table);
@@ -123,8 +99,8 @@ public class SqlContextBuilder {
                             .orElse(null);
                     if (child != null
                             && (!(child instanceof Property property)
-                            || !type.getProperties().containsKey(property.getName()))) {
-                        table = build(type, select, table, node, useLateral, predicates);
+                            || !type.getDeclaredProperties().containsKey(property.getName()))) {
+                        table = build(type, select, table, node, joinType, useLateral, predicates);
                     }
                 }
             } else {
@@ -132,8 +108,8 @@ public class SqlContextBuilder {
             }
 
             context = subContext;
-            if (node.getPredicate().isPresent()) {
-                predicates.add(filterBuilder.build(node.getPredicate().get(), select, context));
+            for (Predicate predicate : nodePredicates.getOrDefault(node, List.of())) {
+                predicates.add(filterBuilder.build(predicate, select, context));
             }
         } while ((node = node.getChild().orElse(null)) != null);
 
@@ -141,27 +117,28 @@ public class SqlContextBuilder {
         return context;
     }
 
-    private Table build(Joinable joinable, Select select, Table table, Node node, boolean useLateral, List<BooleanExpression> predicates) throws QueryBuildException {
+    private Table build(Joinable joinable, Select select, Table table, Node node, String joinType, boolean useLateral,
+                        List<BooleanExpression> predicates) throws QueryBuildException {
         if (joinable.getJoin().isPresent()) {
             org.citydb.database.schema.Join join = joinable.getJoin().get();
-            table = build(join, table, helper.getTable(join.getTable()), select, node, useLateral, predicates);
+            table = build(join, table, helper.getTable(join.getTable()), select, node, joinType, useLateral, predicates);
         } else if (joinable.getJoinTable().isPresent()) {
-            table = build(joinable.getJoinTable().get(), table, select, node, useLateral, predicates);
+            table = build(joinable.getJoinTable().get(), table, select, node, joinType, useLateral, predicates);
         }
 
         return table;
     }
 
-    private Table build(GenericAttribute attribute, Select select, Table table, boolean useLateral) throws QueryBuildException {
+    private Table build(GenericAttribute attribute, Select select, Table table, String joinType, boolean useLateral) throws QueryBuildException {
         String fromColumn = "id";
         Table toTable = helper.getTable(org.citydb.database.schema.Table.PROPERTY);
-        String toColumn = helper.matches(org.citydb.database.schema.Table.PROPERTY, table) ?
-                "parent_id" :
-                "feature_id";
+        String toColumn = helper.matches(org.citydb.database.schema.Table.PROPERTY, table)
+                ? "parent_id"
+                : "feature_id";
 
-        Table joinTable = useLateral ?
-                buildLateralQuery(table, fromColumn, toTable, toColumn) :
-                toTable;
+        Table joinTable = useLateral
+                ? buildLateralQuery(table, fromColumn, toTable, toColumn)
+                : toTable;
 
         Join join = Join.of(joinType, joinTable, toColumn, Operators.EQUAL_TO, table.column(fromColumn));
         List<BooleanExpression> conditions = List.of(
@@ -184,7 +161,8 @@ public class SqlContextBuilder {
         return joinTable;
     }
 
-    private Table build(JoinTable joinTable, Table fromTable, Select select, Node node, boolean useLateral, List<BooleanExpression> predicates) throws QueryBuildException {
+    private Table build(JoinTable joinTable, Table fromTable, Select select, Node node, String joinType,
+                        boolean useLateral, List<BooleanExpression> predicates) throws QueryBuildException {
         if (!helper.matches(joinTable.getSourceJoin().getTable(), fromTable)) {
             throw new QueryBuildException("Expected table " + joinTable.getSourceJoin().getTable().getName() +
                     " as context for " + node + " but found " + fromTable.getName() + ".");
@@ -193,14 +171,15 @@ public class SqlContextBuilder {
         Table intermediateTable = helper.getTable(joinTable.getTable());
         Table toTable = helper.getTable(joinTable.getTargetJoin().getTable());
 
-        build(joinTable.getSourceJoin(), fromTable, intermediateTable, select, node, useLateral, predicates);
-        return build(joinTable.getTargetJoin(), intermediateTable, toTable, select, node, false, predicates);
+        build(joinTable.getSourceJoin(), fromTable, intermediateTable, select, node, joinType, useLateral, predicates);
+        return build(joinTable.getTargetJoin(), intermediateTable, toTable, select, node, joinType, false, predicates);
     }
 
-    private Table build(org.citydb.database.schema.Join source, Table fromTable, Table toTable, Select select, Node node, boolean useLateral, List<BooleanExpression> predicates) throws QueryBuildException {
-        Table joinTable = useLateral ?
-                buildLateralQuery(fromTable, source.getFromColumn(), toTable, source.getToColumn()) :
-                toTable;
+    private Table build(org.citydb.database.schema.Join source, Table fromTable, Table toTable, Select select,
+                        Node node, String joinType, boolean useLateral, List<BooleanExpression> predicates) throws QueryBuildException {
+        Table joinTable = useLateral
+                ? buildLateralQuery(fromTable, source.getFromColumn(), toTable, source.getToColumn())
+                : toTable;
 
         Join join = Join.of(joinType, joinTable, source.getToColumn(), Operators.EQUAL_TO,
                 fromTable.column(source.getFromColumn()));
@@ -223,20 +202,26 @@ public class SqlContextBuilder {
                 }
 
                 if (target != FeatureType.UNDEFINED) {
-                    BooleanExpression expression = helper.getFeatureTypesBuilder().build(target, toTable);
-                    if (useLateral) {
-                        getLateralQuery(joinTable).ifPresent(lateral -> lateral.where(expression));
-                    } else {
-                        predicates.add(expression);
+                    List<BooleanExpression> expressions = new ArrayList<>();
+                    expressions.add(helper.getFeatureTypesBuilder().build(target, toTable));
+                    helper.getValidityBuilder().buildForJoinedFeature(target, toTable).ifPresent(expressions::add);
+                    for (BooleanExpression expression : expressions) {
+                        if (useLateral) {
+                            getLateralQuery(joinTable).ifPresent(lateral -> lateral.where(expression));
+                        } else if (joinType.equals(Joins.LEFT_JOIN)) {
+                            join.condition(expression);
+                        } else {
+                            predicates.add(expression);
+                        }
                     }
                 } else {
                     throw new QueryBuildException("The schema path lacks a target feature for the " +
                             SchemaMapping.TARGET_OBJECTCLASS_ID + " token.");
                 }
             } else {
-                BooleanExpression expression = condition.getValue().equalsIgnoreCase("null") ?
-                        Operators.isNull(toTable.column(condition.getColumn().getName())) :
-                        Operators.eq(toTable.column(condition.getColumn().getName()), getLiteral(condition));
+                BooleanExpression expression = condition.getValue().equalsIgnoreCase("null")
+                        ? Operators.isNull(toTable.column(condition.getColumn().getName()))
+                        : Operators.eq(toTable.column(condition.getColumn().getName()), getLiteral(condition));
                 if (useLateral) {
                     getLateralQuery(joinTable).ifPresent(lateral -> lateral.where(expression));
                 } else {
@@ -275,11 +260,11 @@ public class SqlContextBuilder {
 
     private Table buildLateralQuery(Table fromTable, String fromColumn, Table toTable, String toColumn) {
         Select select = Select.newInstance()
-                .select(WildcardColumn.of(toTable))
+                .select(toTable.wildcard())
                 .select(WindowFunction.of(Function.of("row_number"), Window.empty()
                                 .partitionBy(toTable.column(toColumn))
                                 .orderBy(toTable.column("id")))
-                        .as("index"))
+                        .as(BuilderHelper.ROW_NUMBER_ALIAS))
                 .from(toTable)
                 .where(Operators.eq(
                         toTable.column(toColumn),
@@ -307,5 +292,30 @@ public class SqlContextBuilder {
         });
 
         return requiresLateralJoin[0];
+    }
+
+    private Map<Node, List<Predicate>> resolvePredicates(Node node) {
+        Map<Node, List<Predicate>> nodePredicates = new IdentityHashMap<>();
+        do {
+            Predicate predicate = node.getPredicate().orElse(null);
+            if (predicate != null) {
+                Node target = requiresLateralJoin(predicate)
+                        ? node
+                        : getPredicateTarget(node);
+                nodePredicates.computeIfAbsent(target, key -> new ArrayList<>())
+                        .add(predicate);
+            }
+        } while ((node = node.getChild().orElse(null)) != null);
+
+        return nodePredicates;
+    }
+
+    private Node getPredicateTarget(Node node) {
+        return node.downStream()
+                .skip(1)
+                .dropWhile(child -> child.getSchemaObject() instanceof DataType)
+                .findFirst()
+                .filter(child -> child.getSchemaObject() instanceof FeatureType)
+                .orElse(node);
     }
 }

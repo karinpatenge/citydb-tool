@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.geometry;
@@ -24,7 +8,6 @@ package org.citydb.database.geometry;
 import org.citydb.model.geometry.*;
 
 import java.util.List;
-import java.util.stream.Collectors;
 
 public class WKTWriter {
     private boolean includeSRID;
@@ -34,55 +17,83 @@ public class WKTWriter {
         return this;
     }
 
-    public String write(Geometry<?> geometry) throws GeometryException {
-        return write(geometry, false);
+    public String write(SpatialObject object) throws GeometryException {
+        return write(object, false);
     }
 
-    public String write(Geometry<?> geometry, boolean force3D) throws GeometryException {
-        if (geometry != null) {
-            StringBuilder wkt = new StringBuilder();
-
-            GeometryType geometryType = geometry.getGeometryType();
-            int dimension = force3D ? 3 : geometry.getVertexDimension();
-            if (includeSRID) {
-                writeSRID(wkt, geometry);
-            }
-
-            switch (geometryType) {
-                case POINT:
-                    write(wkt, (Point) geometry, dimension);
-                    break;
-                case MULTI_POINT:
-                    write(wkt, (MultiPoint) geometry, dimension);
-                    break;
-                case LINE_STRING:
-                    write(wkt, (LineString) geometry, dimension);
-                    break;
-                case MULTI_LINE_STRING:
-                    write(wkt, (MultiLineString) geometry, dimension);
-                    break;
-                case POLYGON:
-                    write(wkt, (Polygon) geometry, dimension);
-                    break;
-                case MULTI_SURFACE:
-                case COMPOSITE_SURFACE:
-                case TRIANGULATED_SURFACE:
-                    write(wkt, (SurfaceCollection<?>) geometry, dimension);
-                    break;
-                case SOLID:
-                    write(wkt, (Solid) geometry, dimension);
-                    break;
-                case COMPOSITE_SOLID:
-                case MULTI_SOLID:
-                    write(wkt, (SolidCollection<?>) geometry, dimension);
-                    break;
-                default:
-                    throw new GeometryException("Unsupported geometry type '" + geometryType + "'.");
-            }
-
-            return wkt.toString();
-        } else {
+    public String write(SpatialObject object, boolean force3D) throws GeometryException {
+        if (object == null) {
             return null;
+        }
+
+        StringBuilder wkt = new StringBuilder();
+        if (includeSRID) {
+            writeSRID(wkt, object);
+        }
+
+        switch (object) {
+            case Geometry<?> geometry -> write(wkt, geometry, force3D ? 3 : geometry.getVertexDimension());
+            case Envelope envelope -> {
+                Polygon polygon = envelope.convertToPolygon();
+                write(wkt, polygon, force3D ? 3 : polygon.getVertexDimension());
+            }
+            case GeometryCollection collection -> write(wkt, collection, force3D ? 3 : collection.getVertexDimension());
+        }
+
+        return wkt.toString();
+    }
+
+    private void write(StringBuilder wkt, GeometryCollection collection, int dimension) throws GeometryException {
+        wkt.append(WKTConstants.GEOMETRYCOLLECTION);
+        List<Geometry<?>> geometries = collection.getGeometries();
+        if (geometries.isEmpty()) {
+            wkt.append(" ").append(WKTConstants.EMPTY);
+        } else {
+            addCoordinateFlag(wkt, dimension);
+            wkt.append("(");
+            for (int i = 0; i < geometries.size(); i++) {
+                write(wkt, geometries.get(i), dimension);
+                if (i < geometries.size() - 1) {
+                    wkt.append(", ");
+                }
+            }
+
+            wkt.append(")");
+        }
+    }
+
+    private void write(StringBuilder wkt, Geometry<?> geometry, int dimension) throws GeometryException {
+        GeometryType geometryType = geometry.getGeometryType();
+        switch (geometryType) {
+            case POINT:
+                write(wkt, (Point) geometry, dimension);
+                break;
+            case MULTI_POINT:
+                write(wkt, (MultiPoint) geometry, dimension);
+                break;
+            case LINE_STRING:
+                write(wkt, (LineString) geometry, dimension);
+                break;
+            case MULTI_LINE_STRING:
+                write(wkt, (MultiLineString) geometry, dimension);
+                break;
+            case POLYGON:
+                write(wkt, (Polygon) geometry, dimension);
+                break;
+            case MULTI_SURFACE:
+            case COMPOSITE_SURFACE:
+            case TRIANGULATED_SURFACE:
+                write(wkt, (SurfaceCollection<?>) geometry, dimension);
+                break;
+            case SOLID:
+                write(wkt, (Solid) geometry, dimension);
+                break;
+            case COMPOSITE_SOLID:
+            case MULTI_SOLID:
+                write(wkt, (SolidCollection<?>) geometry, dimension);
+                break;
+            default:
+                throw new GeometryException("Unsupported geometry type '" + geometryType + "'.");
         }
     }
 
@@ -100,7 +111,7 @@ public class WKTWriter {
             addCoordinateFlag(wkt, dimension);
             List<Coordinate> coordinates = multiPoint.getPoints().stream()
                     .map(Point::getCoordinate)
-                    .collect(Collectors.toList());
+                    .toList();
             addCoordinates(wkt, coordinates, dimension);
         }
     }
@@ -183,8 +194,8 @@ public class WKTWriter {
         }
     }
 
-    private void writeSRID(StringBuilder wkt, Geometry<?> geometry) {
-        int srid = geometry.getSRID().orElse(0);
+    private void writeSRID(StringBuilder wkt, SpatialObject object) {
+        int srid = object.getSRID().orElse(0);
         if (srid > 0) {
             wkt.append(WKTConstants.SRID).append("=").append(srid).append(";");
         }

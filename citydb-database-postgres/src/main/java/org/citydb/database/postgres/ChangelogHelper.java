@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.postgres;
@@ -32,11 +16,37 @@ import org.citydb.sqlbuilder.query.Selection;
 import org.citydb.sqlbuilder.schema.Table;
 import org.citydb.sqlbuilder.util.PlainSql;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+
 public class ChangelogHelper implements org.citydb.database.util.ChangelogHelper {
     private final PostgresqlAdapter adapter;
 
     ChangelogHelper(DatabaseAdapter adapter) {
         this.adapter = (PostgresqlAdapter) adapter;
+    }
+
+    @Override
+    public boolean isChangelogEnabled(String schemaName, Connection connection) throws SQLException {
+        String sql = "select 1 from pg_catalog.pg_trigger t " +
+                "join pg_catalog.pg_class c on c.oid = t.tgrelid " +
+                "join pg_catalog.pg_namespace n on n.oid = c.relnamespace " +
+                "join pg_catalog.pg_proc p on p.oid = t.tgfoid " +
+                "where n.nspname = ? " +
+                "and c.relname = '" + org.citydb.database.schema.Table.FEATURE.getName() + "' " +
+                "and p.proname = 'log_feature_changes' " +
+                "and not t.tgisinternal " +
+                "and t.tgenabled <> 'D' " +
+                "limit 1";
+
+        try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+            stmt.setString(1, schemaName);
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            }
+        }
     }
 
     @Override
@@ -55,9 +65,9 @@ public class ChangelogHelper implements org.citydb.database.util.ChangelogHelper
                 .select(Function.of("st_force2d", base.column(alias)).as(alias))
                 .from(base)
                 .where(base.column(alias).isNotNull()));
-        Pair<Table, Select> result = adapter.getPostGISVersion().compareTo(Version.of(3, 4, 0)) >= 0 ?
-                buildWithWindowFunction(extents, alias) :
-                buildWithoutWindowFunction(extents, alias);
+        Pair<Table, Select> result = adapter.getPostGISVersion().compareTo(Version.of(3, 4, 0)) >= 0
+                ? buildWithWindowFunction(extents, alias)
+                : buildWithoutWindowFunction(extents, alias);
 
         Selection<?> cluster = Function.of("st_union", result.first().column(alias));
         if (adapter.getDatabaseMetadata().getSpatialReference().getSRID() != srid) {

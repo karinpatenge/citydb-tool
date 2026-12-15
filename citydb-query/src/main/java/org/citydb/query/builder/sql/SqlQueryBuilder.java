@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.builder.sql;
@@ -30,10 +14,12 @@ import org.citydb.query.Query;
 import org.citydb.query.builder.QueryBuildException;
 import org.citydb.query.filter.Filter;
 import org.citydb.query.lod.LodFilter;
+import org.citydb.query.lod.LodPlan;
 import org.citydb.query.sorting.Sorting;
 import org.citydb.sqlbuilder.function.Function;
 import org.citydb.sqlbuilder.function.WindowFunction;
 import org.citydb.sqlbuilder.literal.IntegerLiteral;
+import org.citydb.sqlbuilder.literal.Literal;
 import org.citydb.sqlbuilder.operation.Operators;
 import org.citydb.sqlbuilder.query.OrderBy;
 import org.citydb.sqlbuilder.query.Select;
@@ -72,6 +58,9 @@ public class SqlQueryBuilder {
 
         helper.getFeatureTypesBuilder().build(featureTypes, select, context);
 
+        helper.setValidity(query.getValidity(), context);
+        helper.getValidityBuilder().buildForRootFeature().ifPresent(select::where);
+
         Filter filter = query.getFilter().orElse(null);
         if (filter != null) {
             try {
@@ -82,9 +71,14 @@ public class SqlQueryBuilder {
             }
         }
 
+        if (query.hasTempTableFilters()) {
+            TempTableFilterBuilder.newInstance().build(query.getTempTableFilters(), select, context);
+        }
+
         LodFilter lodFilter = query.getLodFilter().orElse(null);
         if (lodFilter != null) {
-            LodFilterBuilder.of(helper).build(lodFilter, select, context);
+            LodFilterBuilder.of(helper).build(lodFilter,
+                    options.getLodPlan().orElse(LodPlan.empty()), select, context);
         }
 
         Sorting sorting = query.getSorting().orElse(null);
@@ -105,6 +99,12 @@ public class SqlQueryBuilder {
     }
 
     private Select buildDistinct(Query query, Select select, SqlContext context, SqlBuildOptions options) {
+        Literal<?> offset = select.getOffset().orElse(null);
+        Literal<?> fetch = select.getFetch().orElse(null);
+        select.removeOffset();
+        select.removeFetch();
+
+        Select result;
         if (query.getSorting().isPresent() || options.getColumns().contains("envelope")) {
             Table table = Table.of(select);
             Select outerQuery = Select.newInstance().from(table);
@@ -117,21 +117,29 @@ public class SqlQueryBuilder {
             select.select(WindowFunction.of(Function.of("row_number"), Window.empty()
                             .partitionBy(context.getTable().column("id"))
                             .orderBy(select.getOrderBy().toArray(OrderBy[]::new)))
-                    .as("index"));
-            outerQuery.where(Operators.eq(table.column("index"), IntegerLiteral.of(1)));
+                    .as(BuilderHelper.ROW_NUMBER_ALIAS));
+            outerQuery.where(Operators.eq(table.column(BuilderHelper.ROW_NUMBER_ALIAS), IntegerLiteral.of(1)));
 
             for (int i = 0; i < select.getOrderBy().size(); i++) {
-                select.select(select.getOrderBy().get(i).getSortExpression().as("order" + i));
-                outerQuery.orderBy(OrderBy.of(table.column("order" + i), select.getOrderBy().get(i).getSortOrder()));
+                OrderBy orderBy = select.getOrderBy().get(i);
+                select.select(orderBy.getSortExpression().as("order" + i));
+                outerQuery.orderBy(OrderBy.of(table.column("order" + i),
+                        orderBy.getSortOrder(),
+                        orderBy.getNullOrder().orElse(null)));
             }
 
-            if (query.getCountLimit().isEmpty()) {
-                select.removeOrderBy();
-            }
-
-            return outerQuery;
+            select.removeOrderBy();
+            result = outerQuery;
         } else {
-            return select.distinct(true);
+            result = select.distinct(true);
         }
+
+        if (offset != null) {
+            result.offset(offset, fetch);
+        } else if (fetch != null) {
+            result.fetch(fetch);
+        }
+
+        return result;
     }
 }

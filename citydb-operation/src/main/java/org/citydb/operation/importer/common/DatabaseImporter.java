@@ -1,30 +1,12 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.importer.common;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
-import com.alibaba.fastjson2.JSONWriter;
 import org.citydb.core.file.FileLocator;
+import org.citydb.core.json.Json;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.geometry.GeometryException;
 import org.citydb.database.schema.SchemaMapping;
@@ -41,8 +23,10 @@ import org.citydb.model.geometry.ImplicitGeometry;
 import org.citydb.operation.importer.ImportException;
 import org.citydb.operation.importer.ImportHelper;
 import org.citydb.operation.importer.reference.CacheType;
+import org.citydb.operation.importer.util.Lifespan;
 import org.citydb.operation.importer.util.TableHelper;
 import org.slf4j.event.Level;
+import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -194,6 +178,14 @@ public abstract class DatabaseImporter {
         return helper.getImportTime();
     }
 
+    protected Lifespan getInheritedLifespan() {
+        return helper.getInheritedLifespan();
+    }
+
+    protected void setInheritedLifespan(Lifespan inheritedLifespan) {
+        helper.setInheritedLifespan(inheritedLifespan);
+    }
+
     protected FileLocator getFileLocator(ExternalFile file) {
         return helper.getFileLocator(file);
     }
@@ -209,24 +201,8 @@ public abstract class DatabaseImporter {
         }
     }
 
-    protected String getJson(JSONArray jsonArray, JSONWriter.Feature... features) {
-        if (jsonArray != null) {
-            return features == null || features.length == 0 ?
-                    jsonArray.toString() :
-                    jsonArray.toString(features);
-        } else {
-            return null;
-        }
-    }
-
-    protected String getJson(JSONObject jsonObject, JSONWriter.Feature... features) {
-        if (jsonObject != null) {
-            return features == null || features.length == 0 ?
-                    jsonObject.toString() :
-                    jsonObject.toString(features);
-        } else {
-            return null;
-        }
+    protected String getJson(JsonNode json) {
+        return Json.write(json);
     }
 
     protected Object getGeometry(Geometry<?> geometry, boolean force3D) throws ImportException {
@@ -247,9 +223,10 @@ public abstract class DatabaseImporter {
 
     private Object getGeometry(Geometry<?> geometry, Integer srid, boolean force3D) throws ImportException {
         try {
-            return geometry != null ? adapter.getGeometryAdapter().getGeometry(
-                    geometry.setSRID(srid).setSrsIdentifier(null), force3D, helper.getConnection()) :
-                    null;
+            return geometry != null
+                    ? adapter.getGeometryAdapter()
+                    .getGeometry(geometry.setSRID(srid).setSrsIdentifier(null), force3D, helper.getConnection())
+                    : null;
         } catch (GeometryException e) {
             throw new ImportException("Failed to convert geometry to database representation.", e);
         }
@@ -257,12 +234,8 @@ public abstract class DatabaseImporter {
 
     protected void addBatch() throws SQLException {
         stmt.addBatch();
-        if (++batchCounter == adapter.getSchemaAdapter().getMaximumBatchSize()) {
-            for (Table table : tableHelper.getCommitOrder(table)) {
-                for (DatabaseImporter importer : tableHelper.getImporters(table)) {
-                    importer.executeBatch();
-                }
-            }
+        if (++batchCounter == helper.getBatchSize()) {
+            helper.executeBatch(table);
         }
     }
 

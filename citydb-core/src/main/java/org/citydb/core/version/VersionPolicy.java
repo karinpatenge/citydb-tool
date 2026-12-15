@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.core.version;
@@ -96,9 +80,9 @@ public class VersionPolicy {
 
     public boolean matches(Version version) {
         if (lowerBound.equals(upperBound)) {
-            return allowNewerRevisions ?
-                    version.compareTo(lowerBound, true) == 0 && version.getRevision() >= lowerBound.getRevision() :
-                    version.equals(lowerBound);
+            return allowNewerRevisions
+                    ? version.compareTo(lowerBound, true) == 0 && version.getRevision() >= lowerBound.getRevision()
+                    : version.equals(lowerBound);
         } else {
             return version.compareTo(lowerBound) >= 0
                     && version.compareTo(upperBound, true) <= 0
@@ -107,9 +91,9 @@ public class VersionPolicy {
     }
 
     private String toVersionString(Version version) {
-        return allowNewerRevisions ?
-                version.toVersionString() + "+" :
-                version.toVersionString();
+        return allowNewerRevisions
+                ? version.toVersionString() + "+"
+                : version.toVersionString();
     }
 
     @Override
@@ -130,9 +114,9 @@ public class VersionPolicy {
 
     @Override
     public String toString() {
-        return lowerBound.compareTo(upperBound, allowNewerRevisions) == 0 ?
-                toVersionString(lowerBound) :
-                lowerBound.toVersionString() + " - " + toVersionString(upperBound);
+        return lowerBound.compareTo(upperBound, allowNewerRevisions) == 0
+                ? toVersionString(lowerBound)
+                : lowerBound.toVersionString() + " - " + toVersionString(upperBound);
     }
 
     public static class VersionPolicyBuilder {
@@ -143,9 +127,9 @@ public class VersionPolicy {
         }
 
         public VersionPolicy to(int major, int minor) {
-            return lower.getMajor() == major && lower.getMinor() == minor ?
-                    to(Version.of(major, minor, lower.getRevision()), true) :
-                    to(Version.of(major, minor, 0), true);
+            return lower.getMajor() == major && lower.getMinor() == minor
+                    ? to(Version.of(major, minor, lower.getRevision()), true)
+                    : to(Version.of(major, minor, 0), true);
         }
 
         public VersionPolicy to(int major, int minor, int revision) {
@@ -158,9 +142,9 @@ public class VersionPolicy {
                         upper.toVersionString(allowNewerRevision) + ".");
             }
 
-            return allowNewerRevision ?
-                    new VersionPolicy(lower, upper).allowNewerRevisions() :
-                    new VersionPolicy(lower, upper);
+            return allowNewerRevision
+                    ? new VersionPolicy(lower, upper).allowNewerRevisions()
+                    : new VersionPolicy(lower, upper);
         }
     }
 }

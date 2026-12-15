@@ -1,29 +1,14 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.index;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import org.citydb.core.json.Json;
 import org.citydb.database.schema.Index;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.util.Locale;
 import java.util.Map;
@@ -33,17 +18,22 @@ public class IndexStatusBuilder {
     private IndexStatusBuilder() {
     }
 
-    public static JSONObject build(Map<Index, Boolean> indexes) {
-        return new JSONObject().fluentPut("indexes", buildIndexes(indexes));
+    public static ObjectNode build(Map<Index, Boolean> indexes) {
+        ObjectNode status = Json.objectNode();
+        status.set("indexes", buildIndexes(indexes));
+        return status;
     }
 
-    private static JSONArray buildIndexes(Map<Index, Boolean> indexes) {
-        JSONArray array = new JSONArray();
-        indexes.forEach((index, status) -> array.add(new JSONObject().fluentPut("table", index.getTable())
-                .fluentPut("columns", index.getColumns())
-                .fluentPut("type", index.getType().toString().toLowerCase(Locale.ROOT))
-                .fluentPut("name", index.getName())
-                .fluentPut("status", status ? "on" : "off")));
+    private static ArrayNode buildIndexes(Map<Index, Boolean> indexes) {
+        ArrayNode array = Json.arrayNode();
+        indexes.forEach((index, status) -> {
+            ObjectNode item = array.addObject().put("table", index.getTable());
+            ArrayNode columns = item.putArray("columns");
+            index.getColumns().forEach(columns::add);
+            item.put("type", index.getType().toString().toLowerCase(Locale.ROOT))
+                    .put("name", index.getName())
+                    .put("status", status ? "on" : "off");
+        });
 
         return array;
     }

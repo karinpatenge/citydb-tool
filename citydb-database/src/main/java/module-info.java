@@ -1,6 +1,7 @@
 @SuppressWarnings("requires-transitive-automatic")
 module org.citydb.database {
-    requires org.apache.tomcat.jdbc;
+    requires tomcat.jdbc;
+    requires org.apache.tomcat.juli;
     requires transitive org.citydb.core;
     requires transitive org.citydb.config;
     requires transitive org.citydb.model;
@@ -20,6 +21,9 @@ module org.citydb.database {
     exports org.citydb.database.schema;
     exports org.citydb.database.srs;
     exports org.citydb.database.util;
+
+    opens org.citydb.database to tools.jackson.databind;
+    opens org.citydb.database.connection to tools.jackson.databind;
 
     uses org.citydb.database.adapter.DatabaseAdapter;
 }

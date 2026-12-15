@@ -1,54 +1,68 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.config.common;
 
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.citydb.config.ConfigException;
 import org.citydb.config.SerializableConfig;
+import org.citydb.core.json.JsonMapping;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
 
-import java.util.LinkedHashMap;
+import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-public class ConfigObject<T> extends LinkedHashMap<String, T> {
+public class ConfigObject<T> {
+    @JsonIgnore
+    private final Map<String, Object> entries = new LinkedHashMap<>();
+
+    public static <T> ConfigObject<T> of(T config) {
+        return new ConfigObject<T>().set(config);
+    }
+
+    public static <T> ConfigObject<T> of(String name, T config) {
+        return new ConfigObject<T>().set(name, config);
+    }
+
+    public static <T> ConfigObject<T> of(Collection<? extends T> configs) {
+        ConfigObject<T> configObject = new ConfigObject<>();
+        configs.forEach(configObject::set);
+        return configObject;
+    }
+
+    public static <T> ConfigObject<T> of(Map<String, ? extends T> configs) {
+        ConfigObject<T> configObject = new ConfigObject<>();
+        configObject.entries.putAll(configs);
+        return configObject;
+    }
+
+    public static <T> ConfigObject<T> empty() {
+        return new ConfigObject<>();
+    }
 
     public <E extends T> E get(Class<E> type) throws ConfigException {
         return get(getName(type), type);
     }
 
     public <E extends T> E get(String name, Class<E> type) throws ConfigException {
-        Object object = get(name);
+        Object object = entries.get(name);
         if (type.isInstance(object)) {
             return type.cast(object);
-        } else if (object instanceof JSONObject) {
+        } else if (object instanceof JsonNode node) {
             try {
-                E config = JSON.parseObject(object.toString(), type);
+                E config = JsonMapping.mapper().treeToValue(node, type);
                 if (config != null) {
-                    set(name, config);
+                    entries.put(name, config);
                     return config;
                 }
-            } catch (Exception e) {
-                throw new ConfigException("Failed to parse JSON config object.", e);
+            } catch (JacksonException e) {
+                throw new ConfigException("Failed to parse config object '" + name + "'.", e);
             }
         }
 
@@ -76,7 +90,7 @@ public class ConfigObject<T> extends LinkedHashMap<String, T> {
         if (config == null) {
             config = supplier.get();
             if (putValue) {
-                put(name, config);
+                entries.put(name, config);
             }
         }
 
@@ -88,7 +102,7 @@ public class ConfigObject<T> extends LinkedHashMap<String, T> {
     }
 
     public ConfigObject<T> set(String name, T config) {
-        put(name, config);
+        entries.put(name, config);
         return this;
     }
 
@@ -97,7 +111,7 @@ public class ConfigObject<T> extends LinkedHashMap<String, T> {
     }
 
     public boolean isPresent(String name) {
-        return containsKey(name);
+        return entries.containsKey(name);
     }
 
     public <E extends T> void ifPresent(Class<E> type, Consumer<E> action) throws ConfigException {
@@ -111,13 +125,35 @@ public class ConfigObject<T> extends LinkedHashMap<String, T> {
         }
     }
 
+    public <E extends T> boolean remove(Class<E> type) {
+        return remove(getName(type));
+    }
+
+    public boolean remove(String name) {
+        return entries.remove(name) != null;
+    }
+
+    public Set<String> getNames() {
+        return Collections.unmodifiableSet(entries.keySet());
+    }
+
+    @JsonAnySetter
+    private void setEntry(String name, JsonNode node) {
+        entries.put(name, node);
+    }
+
+    @JsonAnyGetter
+    private Map<String, Object> getEntries() {
+        return entries;
+    }
+
     private String getName(Object config) {
         return getName(config.getClass());
     }
 
     private String getName(Class<?> type) {
-        return type.isAnnotationPresent(SerializableConfig.class) ?
-                type.getAnnotation(SerializableConfig.class).name() :
-                type.getName();
+        return type.isAnnotationPresent(SerializableConfig.class)
+                ? type.getAnnotation(SerializableConfig.class).name()
+                : type.getName();
     }
 }

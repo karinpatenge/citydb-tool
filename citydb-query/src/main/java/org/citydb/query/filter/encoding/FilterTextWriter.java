@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.filter.encoding;
@@ -54,9 +38,9 @@ public class FilterTextWriter {
         if (expression != null) {
             WriterVisitor visitor = new WriterVisitor();
             expression.accept(visitor);
-            return stripBrackets ?
-                    stripBrackets(visitor.get()) :
-                    visitor.get();
+            return stripBrackets
+                    ? stripBrackets(visitor.get())
+                    : visitor.get();
         } else {
             return "";
         }
@@ -86,11 +70,11 @@ public class FilterTextWriter {
         public void visit(BBoxLiteral literal) {
             Coordinate lowerCorner = literal.getValue().getLowerCorner();
             Coordinate upperCorner = literal.getValue().getUpperCorner();
-            List<Double> coordinates = literal.getValue().getVertexDimension() == 2 ?
-                    List.of(lowerCorner.getX(), lowerCorner.getY(),
-                            upperCorner.getX(), upperCorner.getY()) :
-                    List.of(lowerCorner.getX(), lowerCorner.getY(), lowerCorner.getZ(),
-                            upperCorner.getX(), upperCorner.getY(), upperCorner.getZ());
+            List<Double> coordinates = literal.getValue().getVertexDimension() == 2
+                    ? List.of(lowerCorner.getX(), lowerCorner.getY(),
+                    upperCorner.getX(), upperCorner.getY())
+                    : List.of(lowerCorner.getX(), lowerCorner.getY(), lowerCorner.getZ(),
+                    upperCorner.getX(), upperCorner.getY(), upperCorner.getZ());
 
             builder.append(TextToken.BBOX)
                     .append("(")
@@ -141,9 +125,9 @@ public class FilterTextWriter {
 
         @Override
         public void visit(BooleanLiteral literal) {
-            builder.append(literal == BooleanLiteral.TRUE ?
-                    TextToken.TRUE :
-                    TextToken.FALSE);
+            builder.append(literal == BooleanLiteral.TRUE
+                    ? TextToken.TRUE
+                    : TextToken.FALSE);
         }
 
         @Override
@@ -189,6 +173,15 @@ public class FilterTextWriter {
             } catch (GeometryException e) {
                 throw new RuntimeException("Failed to write geometry as WKT.", e);
             }
+        }
+
+        @Override
+        public void visit(GeometryCollectionLiteral literal) {
+            builder.append("GEOMETRYCOLLECTION(")
+                    .append(literal.getValue().stream()
+                            .map(member -> FilterTextWriter.this.write(member, false))
+                            .collect(Collectors.joining(", ")))
+                    .append(")");
         }
 
         @Override
@@ -269,7 +262,7 @@ public class FilterTextWriter {
         @Override
         public void visit(StringLiteral literal) {
             builder.append("'")
-                    .append(literal.getValue().replaceAll("'", "''"))
+                    .append(literal.getValue().replace("\\", "\\\\").replace("'", "''"))
                     .append("'");
         }
 

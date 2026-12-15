@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.property;
@@ -28,17 +12,22 @@ import org.citydb.model.common.Name;
 import org.citydb.model.feature.Feature;
 import org.citydb.model.geometry.ImplicitGeometry;
 import org.citydb.model.geometry.Point;
+import org.citydb.model.util.CopySession;
 
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
-public class ImplicitGeometryProperty extends Property<ImplicitGeometryProperty> implements InlineOrByReferenceProperty<ImplicitGeometry> {
+public final class ImplicitGeometryProperty extends Property<ImplicitGeometryProperty> implements InlineOrByReferenceProperty<ImplicitGeometry, ImplicitGeometryReference> {
     private ImplicitGeometry implicitGeometry;
-    private String reference;
+    private ImplicitGeometryReference reference;
     private Matrix4x4 transformationMatrix;
     private Point referencePoint;
     private String lod;
+
+    private ImplicitGeometryProperty(Name name) {
+        super(name);
+    }
 
     private ImplicitGeometryProperty(Name name, ImplicitGeometry implicitGeometry) {
         super(name, DataType.IMPLICIT_GEOMETRY_PROPERTY);
@@ -46,7 +35,7 @@ public class ImplicitGeometryProperty extends Property<ImplicitGeometryProperty>
         this.implicitGeometry = asChild(implicitGeometry);
     }
 
-    private ImplicitGeometryProperty(Name name, String reference) {
+    private ImplicitGeometryProperty(Name name, ImplicitGeometryReference reference) {
         super(name, DataType.IMPLICIT_GEOMETRY_PROPERTY);
         Objects.requireNonNull(reference, "The reference must not be null.");
         this.reference = reference;
@@ -56,13 +45,13 @@ public class ImplicitGeometryProperty extends Property<ImplicitGeometryProperty>
         return new ImplicitGeometryProperty(name, implicitGeometry);
     }
 
-    public static ImplicitGeometryProperty of(Name name, String reference) {
+    public static ImplicitGeometryProperty of(Name name, ImplicitGeometryReference reference) {
         return new ImplicitGeometryProperty(name, reference);
     }
 
     public static ImplicitGeometryProperty asReference(Name name, ImplicitGeometry implicitGeometry) {
-        Objects.requireNonNull(implicitGeometry, "The referenced implicit geometry must not be null.");
-        return new ImplicitGeometryProperty(name, implicitGeometry.getOrCreateObjectId());
+        Objects.requireNonNull(implicitGeometry, "The implicit geometry must not be null.");
+        return new ImplicitGeometryProperty(name, ImplicitGeometryReference.of(implicitGeometry));
     }
 
     @Override
@@ -81,12 +70,12 @@ public class ImplicitGeometryProperty extends Property<ImplicitGeometryProperty>
     }
 
     @Override
-    public Optional<String> getReference() {
+    public Optional<ImplicitGeometryReference> getReference() {
         return Optional.ofNullable(reference);
     }
 
     @Override
-    public ImplicitGeometryProperty setReference(String reference) {
+    public ImplicitGeometryProperty setReference(ImplicitGeometryReference reference) {
         if (reference != null) {
             this.reference = reference;
             implicitGeometry = null;
@@ -97,7 +86,7 @@ public class ImplicitGeometryProperty extends Property<ImplicitGeometryProperty>
 
     @Override
     public ImplicitGeometryProperty setReference(ImplicitGeometry implicitGeometry) {
-        return implicitGeometry != null ? setReference(implicitGeometry.getOrCreateObjectId()) : this;
+        return implicitGeometry != null ? setReference(ImplicitGeometryReference.of(implicitGeometry)) : this;
     }
 
     public Optional<Matrix4x4> getTransformationMatrix() {
@@ -150,6 +139,23 @@ public class ImplicitGeometryProperty extends Property<ImplicitGeometryProperty>
         } else {
             return false;
         }
+    }
+
+    @Override
+    protected ImplicitGeometryProperty createClone(CopySession session) {
+        return new ImplicitGeometryProperty(getName());
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        ImplicitGeometryProperty property = (ImplicitGeometryProperty) clone;
+        super.copyPropertiesTo(property, session);
+
+        property.implicitGeometry = property.asChild(copy(implicitGeometry, session));
+        property.reference = reference != null ? reference.copy() : null;
+        property.transformationMatrix = transformationMatrix != null ? transformationMatrix.copy() : null;
+        property.referencePoint = property.asChild(copy(referencePoint, session));
+        property.lod = lod;
     }
 
     @Override

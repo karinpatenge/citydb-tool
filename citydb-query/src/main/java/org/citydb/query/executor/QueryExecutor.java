@@ -1,41 +1,27 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.executor;
 
-import org.citydb.core.cache.PersistentMapStore;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.geometry.GeometryException;
 import org.citydb.database.srs.SpatialReference;
 import org.citydb.database.util.SqlHelper;
+import org.citydb.database.util.StatementOptions;
+import org.citydb.database.util.TempTable;
 import org.citydb.model.geometry.Envelope;
 import org.citydb.query.Query;
 import org.citydb.query.builder.QueryBuildException;
 import org.citydb.query.builder.sql.SqlBuildOptions;
 import org.citydb.query.builder.sql.SqlQueryBuilder;
+import org.citydb.query.lod.LodFilter;
+import org.citydb.query.lod.LodPlan;
+import org.citydb.sqlbuilder.insert.Insert;
 import org.citydb.sqlbuilder.query.Select;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import org.citydb.sqlbuilder.schema.Table;
 
-import java.io.IOException;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -47,15 +33,22 @@ public class QueryExecutor {
     private final Select select;
     private final Select count;
     private final Select extent;
-    private final PersistentMapStore store;
+    private final boolean deduplicateIds;
+    private final Path tempDirectory;
+    private final Connection connection;
+    private final int queryTimeout;
     private final DatabaseAdapter adapter;
     private final SqlHelper helper;
 
-    private QueryExecutor(Select select, Select count, Select extent, PersistentMapStore store, DatabaseAdapter adapter) {
+    private QueryExecutor(Select select, Select count, Select extent, boolean deduplicateIds, Path tempDirectory,
+                          Connection connection, int queryTimeout, DatabaseAdapter adapter) {
         this.select = select;
         this.count = count;
         this.extent = extent;
-        this.store = store;
+        this.deduplicateIds = deduplicateIds;
+        this.tempDirectory = tempDirectory;
+        this.connection = connection;
+        this.queryTimeout = queryTimeout;
         this.adapter = adapter;
         helper = adapter.getSchemaAdapter().getSqlHelper();
     }
@@ -69,21 +62,27 @@ public class QueryExecutor {
     }
 
     public long countHits() throws SQLException {
-        return helper.count(count);
+        return connection != null
+                ? helper.count(count, connection, getStatementOptions())
+                : helper.count(count, getStatementOptions());
     }
 
     public long countHits(Connection connection) throws SQLException {
-        return helper.count(count, connection);
+        return helper.count(count, connection, getStatementOptions());
     }
 
     public Envelope computeExtent() throws GeometryException, SQLException {
-        try (Connection connection = adapter.getPool().getConnection()) {
+        if (connection != null) {
             return computeExtent(connection);
+        } else {
+            try (Connection connection = adapter.getPool().getConnection()) {
+                return computeExtent(connection);
+            }
         }
     }
 
     public Envelope computeExtent(Connection connection) throws GeometryException, SQLException {
-        try (PreparedStatement stmt = helper.prepareStatement(extent, connection);
+        try (PreparedStatement stmt = helper.prepareStatement(extent, connection, getStatementOptions().fetchSize(0));
              ResultSet rs = stmt.executeQuery()) {
             if (rs.next()) {
                 Envelope envelope = adapter.getGeometryAdapter().getEnvelope(rs.getObject("extent"));
@@ -98,19 +97,70 @@ public class QueryExecutor {
         return null;
     }
 
+    public long insertIdsInto(TempTable tempTable, String column) throws SQLException {
+        TempTable.DataType type = tempTable.getDataType(column);
+        if (type == null) {
+            throw new SQLException("The column '" + column + "' is not defined for the temporary table " +
+                    tempTable.getQualifiedName() + ".");
+        } else if (type != TempTable.DataType.LONG) {
+            throw new SQLException("The column '" + column + "' of the temporary table " +
+                    tempTable.getQualifiedName() + " must be of type " + TempTable.DataType.LONG + " to store " +
+                    "feature ids, but is of type " + type + ".");
+        }
+
+        Select features = Select.of(select);
+        if (features.getOffset().isEmpty() && features.getFetch().isEmpty()) {
+            features.removeOrderBy();
+        }
+
+        Table table = Table.of(features);
+        Insert insert = Insert.into(tempTable.getTable())
+                .columns(column)
+                .query(Select.newInstance()
+                        .distinct(deduplicateIds)
+                        .select(table.column("id"))
+                        .from(table));
+
+        try (PreparedStatement stmt = helper.prepareStatement(insert, tempTable.getConnection(),
+                getStatementOptions())) {
+            return stmt.executeUpdate();
+        }
+    }
+
     public QueryResult executeQuery() throws SQLException {
-        return executeQuery(adapter.getPool().getConnection());
+        return connection != null
+                ? executeQuery(connection, false)
+                : executeQuery(adapter.getPool().getConnection(), true);
     }
 
     public QueryResult executeQuery(Connection connection) throws SQLException {
-        return new QueryResult(connection, helper.prepareStatement(select, connection), store);
+        return executeQuery(connection, false);
+    }
+
+    private QueryResult executeQuery(Connection connection, boolean ownsConnection) throws SQLException {
+        PreparedStatement stmt = null;
+        try {
+            stmt = helper.prepareStatement(select, connection, getStatementOptions());
+            return new QueryResult(connection, stmt, deduplicateIds, tempDirectory, ownsConnection);
+        } catch (SQLException e) {
+            try (Connection connectionToClose = ownsConnection ? connection : null;
+                 PreparedStatement stmtToClose = stmt) {
+                throw e;
+            }
+        }
+    }
+
+    private StatementOptions getStatementOptions() {
+        return StatementOptions.defaults().queryTimeout(queryTimeout);
     }
 
     public static class Builder {
-        private final Logger logger = LoggerFactory.getLogger(Builder.class);
         private final DatabaseAdapter adapter;
         private final SqlQueryBuilder builder;
         private Path tempDirectory;
+        private Connection connection;
+        private int queryTimeout;
+        private LodPlanner lodPlanner = LodPlanner.defaults();
 
         private Builder(DatabaseAdapter adapter) {
             this.adapter = Objects.requireNonNull(adapter, "The database adapter must not be null.");
@@ -122,39 +172,90 @@ public class QueryExecutor {
             return this;
         }
 
-        public QueryExecutor build(Query query) throws QueryBuildException, IOException {
+        public Builder connection(Connection connection) {
+            this.connection = connection;
+            return this;
+        }
+
+        public Builder queryTimeout(int queryTimeout) {
+            this.queryTimeout = Math.max(queryTimeout, 0);
+            return this;
+        }
+
+        public Builder lodPlanner(LodPlanner lodPlanner) {
+            this.lodPlanner = lodPlanner != null ? lodPlanner : LodPlanner.defaults();
+            return this;
+        }
+
+        public QueryExecutor build(Query query) throws QueryBuildException {
             return build(query, SqlBuildOptions.defaults());
         }
 
-        public QueryExecutor build(Query query, SqlBuildOptions options) throws QueryBuildException, IOException {
-            Select select = builder.build(query, options);
-            Select count = options.isOmitDistinct() ?
-                    builder.build(query, SqlBuildOptions.of(options).omitDistinct(false)) :
-                    select;
+        public QueryExecutor build(Query query, SqlBuildOptions options) throws QueryBuildException {
+            LodPlan lodPlan = options.getLodPlan().isPresent()
+                    ? options.getLodPlan().get()
+                    : planLodFilter(query);
+            options = SqlBuildOptions.of(options).lodPlan(lodPlan);
+            SqlBuildOptions selectOptions = SqlBuildOptions.of(options)
+                    .omitDistinct(options.isOmitDistinct() && !isPaginated(query));
 
-            PersistentMapStore store = null;
-            if (options.isOmitDistinct() && !select.toSql().equals(count.toSql())) {
-                store = PersistentMapStore.builder()
-                        .tempDirectory(tempDirectory)
-                        .build();
-                logger.debug("Initialized distinct id cache at {}.", store.getBackingFile());
+            Select select = builder.build(query, selectOptions);
+            Select count = builder.build(Query.of(query)
+                            .setSorting(null)
+                            .setCountLimit(null),
+                    SqlBuildOptions.defaults().lodPlan(lodPlan));
+            Select extent = buildExtentQuery(query, options);
+
+            boolean deduplicateIds = selectOptions.isOmitDistinct()
+                    && !select.toSql().equals(builder.build(Query.of(query),
+                    SqlBuildOptions.of(selectOptions).omitDistinct(false)).toSql());
+
+            return new QueryExecutor(select, count, extent, deduplicateIds, tempDirectory, connection, queryTimeout,
+                    adapter);
+        }
+
+        private LodPlan planLodFilter(Query query) throws QueryBuildException {
+            LodFilter lodFilter = query.getLodFilter().orElse(null);
+            if (lodFilter == null) {
+                return LodPlan.empty();
             }
 
-            return new QueryExecutor(select, count, buildExtentQuery(query, options), store, adapter);
+            try {
+                // without a decision, all LoD groups are searched top-down
+                if (connection != null) {
+                    return lodPlanner.plan(lodFilter, adapter, connection).orElse(LodPlan.empty());
+                } else {
+                    try (Connection connection = adapter.getPool().getConnection()) {
+                        return lodPlanner.plan(lodFilter, adapter, connection).orElse(LodPlan.empty());
+                    }
+                }
+            } catch (SQLException e) {
+                throw new QueryBuildException("Failed to plan the LoD filter.", e);
+            }
         }
 
         private Select buildExtentQuery(Query query, SqlBuildOptions options) throws QueryBuildException {
-            Select extent = builder.build(query, SqlBuildOptions.of(options)
-                            .omitDistinct(true)
-                            .withColumn("envelope"))
-                    .removeSelect()
-                    .removeOrderBy()
-                    .removeGroupBy();
+            boolean paginated = isPaginated(query);
+            Query extentQuery = !paginated
+                    ? Query.of(query).setSorting(null)
+                    : query;
 
-            return extent.select(adapter.getGeometryAdapter()
-                    .getSpatialOperationHelper()
-                    .extent(extent.getFrom().get(0).column("envelope"))
-                    .as("extent"));
+            Table features = Table.of(builder.build(extentQuery, SqlBuildOptions.of(options)
+                    .omitDistinct(!paginated)
+                    .withColumn("envelope")));
+
+            return Select.newInstance()
+                    .select(adapter.getGeometryAdapter()
+                            .getSpatialOperationHelper()
+                            .extent(features.column("envelope"))
+                            .as("extent"))
+                    .from(features);
+        }
+
+        private boolean isPaginated(Query query) {
+            return query.getCountLimit()
+                    .map(limit -> limit.getLimit().isPresent() || limit.getStartIndex().isPresent())
+                    .orElse(false);
         }
     }
 }

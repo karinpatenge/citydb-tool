@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.exporter.options;
@@ -41,16 +25,9 @@ public class LodOptions implements Option {
             description = "LoD filter mode: ${COMPLETION-CANDIDATES} (default: ${DEFAULT-VALUE}).")
     private Mode mode;
 
-    @CommandLine.Option(names = "--lod-search-depth", paramLabel = "<0..n|all>", defaultValue = "0",
-            description = "Levels of sub-features to search for matching LoDs (default: ${DEFAULT-VALUE}).")
-    private String depth;
-
-    private Integer searchDepth;
-
     public LodFilter getLodFilter() {
         return new LodFilter()
                 .setLods(lods != null ? new LinkedHashSet<>(Arrays.asList(lods)) : null)
-                .setSearchDepth(searchDepth)
                 .setMode(mode == Mode.and ? LodFilterMode.AND : LodFilterMode.OR);
     }
 
@@ -69,19 +46,6 @@ public class LodOptions implements Option {
         if (lods == null && (mode == Mode.or || mode == Mode.and)) {
             throw new CommandLine.ParameterException(commandLine,
                     "Error: Missing required option --lod for LoD filter mode '" + mode + "'.");
-        }
-
-        if (depth != null && !depth.equalsIgnoreCase("all")) {
-            try {
-                searchDepth = Integer.parseInt(depth);
-                if (searchDepth < 0) {
-                    throw new CommandLine.ParameterException(commandLine,
-                            "Error: The LoD search depth must be a non-negative integer but was '" + searchDepth + "'");
-                }
-            } catch (NumberFormatException e) {
-                throw new CommandLine.ParameterException(commandLine,
-                        "Error: The LoD search depth must be an integer or 'all' but was '" + searchDepth + "'");
-            }
         }
     }
 }

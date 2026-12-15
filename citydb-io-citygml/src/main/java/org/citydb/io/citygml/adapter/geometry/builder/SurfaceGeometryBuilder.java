@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.adapter.geometry.builder;
@@ -67,9 +51,9 @@ public class SurfaceGeometryBuilder extends GeometryBuilder {
                 } else if (source instanceof org.xmlobjects.gml.model.geometry.primitives.TriangulatedSurface) {
                     surface = TriangulatedSurface.of(processor.polygons);
                 } else if (source instanceof AbstractSurface) {
-                    surface = processor.polygons.size() == 1 ?
-                            processor.polygons.get(0) :
-                            CompositeSurface.of(processor.polygons);
+                    surface = processor.polygons.size() == 1
+                            ? processor.polygons.getFirst()
+                            : CompositeSurface.of(processor.polygons);
                 } else {
                     surface = MultiSurface.of(processor.polygons);
                 }
@@ -152,12 +136,12 @@ public class SurfaceGeometryBuilder extends GeometryBuilder {
         private Polygon createPolygon(AbstractRingProperty exterior, List<AbstractRingProperty> interior) {
             LinearRing exteriorRing = createLinearRing(exterior);
             if (exteriorRing != null) {
-                List<LinearRing> interiorRings = interior != null && !interior.isEmpty() ?
-                        interior.stream()
-                                .map(this::createLinearRing)
-                                .filter(Objects::nonNull)
-                                .collect(Collectors.toList()) :
-                        null;
+                List<LinearRing> interiorRings = interior != null && !interior.isEmpty()
+                        ? interior.stream()
+                        .map(this::createLinearRing)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toList())
+                        : null;
 
                 return createPolygon(exteriorRing, interiorRings);
             } else {

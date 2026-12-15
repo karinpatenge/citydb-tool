@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.reader;
@@ -29,6 +13,7 @@ import org.citydb.core.file.InputFile;
 import org.citydb.io.citygml.CityGMLAdapterContext;
 import org.citydb.io.citygml.reader.preprocess.CityGMLPreprocessor;
 import org.citydb.io.citygml.reader.util.FileMetadata;
+import org.citydb.io.citygml.reader.util.TemplateReferenceBuilder;
 import org.citydb.io.reader.FeatureReader;
 import org.citydb.io.reader.ReadException;
 import org.citydb.io.reader.ReadOptions;
@@ -36,10 +21,14 @@ import org.citydb.io.reader.filter.Filter;
 import org.citydb.model.feature.Feature;
 import org.citygml4j.core.model.cityobjectgroup.CityObjectGroup;
 import org.citygml4j.core.model.core.AbstractFeature;
+import org.citygml4j.xml.CityGMLContext;
+import org.citygml4j.xml.CityGMLContextException;
+import org.citygml4j.xml.module.citygml.CoreModule;
 import org.citygml4j.xml.reader.CityGMLChunk;
 import org.citygml4j.xml.reader.CityGMLInputFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.xmlobjects.XMLObjectsException;
 
 import java.io.IOException;
 import java.util.Iterator;
@@ -47,11 +36,12 @@ import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 
-public class CityGMLReader implements FeatureReader {
+public class CityGMLReader extends FeatureReader {
     private final Logger logger = LoggerFactory.getLogger(CityGMLReader.class);
     private final InputFile file;
     private final ReadOptions options;
     private final CityGMLAdapterContext context;
+    private final CityGMLContext cityGMLContext;
     private final CityGMLReaderFactory factory;
     private final CityGMLFormatOptions formatOptions;
     private final PersistentMapStore store;
@@ -65,7 +55,13 @@ public class CityGMLReader implements FeatureReader {
     public CityGMLReader(InputFile file, ReadOptions options, CityGMLAdapterContext context) throws ReadException {
         this.file = Objects.requireNonNull(file, "The input file must not be null.");
         this.options = Objects.requireNonNull(options, "The read options must not be null.");
-        this.context = Objects.requireNonNull(context, "CityGML adapter context must not be null.");
+        this.context = Objects.requireNonNull(context, "The CityGML adapter context must not be null.");
+
+        try {
+            cityGMLContext = CityGMLContext.newInstance(context.getClass().getClassLoader());
+        } catch (CityGMLContextException e) {
+            throw new ReadException("Failed to create CityGML context.", e);
+        }
 
         try {
             formatOptions = options.getFormatOptions()
@@ -83,7 +79,7 @@ public class CityGMLReader implements FeatureReader {
             throw new ReadException("Failed to initialize local cache.", e);
         }
 
-        factory = CityGMLReaderFactory.newInstance(context.getCityGMLContext(), options, formatOptions);
+        factory = CityGMLReaderFactory.newInstance(cityGMLContext, options, formatOptions);
         filter = options.getFilter().orElseGet(Filter::acceptAll);
         preprocessor = new CityGMLPreprocessor()
                 .resolveCrossLodReferences(formatOptions.isResolveCrossLodReferences())
@@ -91,29 +87,43 @@ public class CityGMLReader implements FeatureReader {
                 .useLod4AsLod3(formatOptions.isUseLod4AsLod3())
                 .mapLod0RoofEdge(formatOptions.isMapLod0RoofEdge())
                 .mapLod1MultiSurfaces(formatOptions.isMapLod1MultiSurfaces())
+                .setImplicitGeometryScope(options.getImplicitGeometryScope())
+                .setLodOptions(formatOptions.getLodOptions().orElse(null))
                 .setNumberOfThreads(options.getNumberOfThreads());
     }
 
     @Override
-    public void read(Consumer<Feature> consumer) throws ReadException {
+    protected void doPrepass(Consumer<Feature> consumer) throws ReadException {
+        read(consumer, true);
+    }
+
+    @Override
+    protected void doRead(Consumer<Feature> consumer) throws ReadException {
+        read(consumer, false);
+    }
+
+    private void read(Consumer<Feature> consumer, boolean retainState) throws ReadException {
         shouldRun = true;
+        preprocessor.retainState(retainState);
         if (!isPreprocessed) {
             preprocess();
+            readTemplatesAsReference();
         }
 
         CityGMLInputFactory inputFactory = factory.createInputFactory();
-        int threads = filter.needsSequentialProcessing() ? 1 :
-                options.getNumberOfThreads() > 0 ?
-                        options.getNumberOfThreads() :
-                        Math.max(2, Runtime.getRuntime().availableProcessors());
+        int threads = filter.needsSequentialProcessing() ? 1 : options.getNumberOfThreads() > 0
+                ? options.getNumberOfThreads()
+                : Math.max(2, Runtime.getRuntime().availableProcessors());
         ExecutorService service = ExecutorHelper.newFixedAndBlockingThreadPool(threads);
         CountLatch countLatch = new CountLatch();
 
-        try (org.citygml4j.xml.reader.CityGMLReader reader = factory.createReader(file, inputFactory)) {
+        try (org.citygml4j.xml.reader.CityGMLReader reader = factory.createReader(file, inputFactory,
+                "CityObjectGroup", "Appearance")) {
             int featureId = 0;
             FileMetadata metadata = FileMetadata.of(reader);
             ThreadLocal<ModelBuilderHelper> helpers = ThreadLocal.withInitial(() ->
-                    new ModelBuilderHelper(file, store, context).initialize(metadata, options, formatOptions));
+                    new ModelBuilderHelper(file, preprocessor.getImplicitGeometryResolver(), store, context)
+                            .initialize(metadata, options, formatOptions, cityGMLContext));
 
             while (shouldRun && reader.hasNext()) {
                 CityGMLChunk chunk = reader.nextChunk();
@@ -162,6 +172,8 @@ public class CityGMLReader implements FeatureReader {
             throw new ReadException("Failed to read input file.", e);
         } finally {
             service.shutdown();
+            store.clear();
+            exception = null;
         }
     }
 
@@ -181,16 +193,29 @@ public class CityGMLReader implements FeatureReader {
         logger.debug("Reading global objects and resolving global references...");
         preprocessor.processGlobalObjects(file, factory);
         isPreprocessed = true;
+        logger.debug("Finished processing global objects and references.");
+    }
+
+    private void readTemplatesAsReference() throws ReadException {
+        try {
+            TemplateReferenceBuilder builder = new TemplateReferenceBuilder();
+            cityGMLContext.getXMLObjects()
+                    .registerBuilder(builder, CoreModule.v3_0.getNamespaceURI(), "ImplicitGeometry")
+                    .registerBuilder(builder, CoreModule.v2_0.getNamespaceURI(), "ImplicitGeometry")
+                    .registerBuilder(builder, CoreModule.v1_0.getNamespaceURI(), "ImplicitGeometry");
+        } catch (XMLObjectsException e) {
+            throw new ReadException("Failed to register template reference builder.", e);
+        }
     }
 
     @Override
-    public void cancel() {
+    protected void doCancel() {
         shouldRun = false;
         preprocessor.cancel();
     }
 
     @Override
-    public void close() {
+    protected void doClose() {
         store.close();
         preprocessor = null;
         exception = null;

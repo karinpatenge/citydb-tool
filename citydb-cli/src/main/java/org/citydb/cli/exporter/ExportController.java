@@ -1,44 +1,24 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.exporter;
 
-import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.Logger;
+import org.citydb.cli.CommandHelper;
 import org.citydb.cli.ExecutionException;
 import org.citydb.cli.common.*;
+import org.citydb.cli.exporter.extension.FeatureExportProcessor;
 import org.citydb.cli.exporter.options.OutputFileOptions;
 import org.citydb.cli.exporter.options.QueryOptions;
 import org.citydb.cli.exporter.options.TilingOptions;
-import org.citydb.cli.exporter.util.SequentialWriter;
-import org.citydb.cli.exporter.util.TilingHelper;
-import org.citydb.cli.logging.LoggerManager;
-import org.citydb.cli.util.CommandHelper;
+import org.citydb.cli.exporter.util.MetadataHelper;
 import org.citydb.cli.util.FeatureStatistics;
-import org.citydb.config.Config;
+import org.citydb.cli.util.TokenReplacer;
 import org.citydb.config.ConfigException;
 import org.citydb.config.common.ConfigObject;
 import org.citydb.config.common.SrsReference;
 import org.citydb.core.file.OutputFile;
-import org.citydb.database.DatabaseManager;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.io.IOAdapter;
 import org.citydb.io.IOAdapterManager;
@@ -46,7 +26,9 @@ import org.citydb.io.OutputFileBuilder;
 import org.citydb.io.writer.FeatureWriter;
 import org.citydb.io.writer.WriteException;
 import org.citydb.io.writer.WriteOptions;
+import org.citydb.io.writer.metadata.Metadata;
 import org.citydb.io.writer.options.OutputFormatOptions;
+import org.citydb.io.writer.util.SequentialWriter;
 import org.citydb.model.feature.Feature;
 import org.citydb.operation.exporter.Exporter;
 import org.citydb.operation.exporter.options.AppearanceOptions;
@@ -58,9 +40,14 @@ import org.citydb.query.filter.encoding.FilterParseException;
 import org.citydb.util.tiling.Tile;
 import org.citydb.util.tiling.TileIterator;
 import org.citydb.util.tiling.Tiling;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import picocli.CommandLine;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 public abstract class ExportController implements Command {
@@ -74,6 +61,10 @@ public abstract class ExportController implements Command {
     @CommandLine.Option(names = "--temp-dir", paramLabel = "<dir>",
             description = "Store temporary files in this directory.")
     protected Path tempDirectory;
+
+    @CommandLine.Option(names = "--texture-buckets", paramLabel = "<number>",
+            description = "Distribute texture files over this number of subfolders (default: 0).")
+    protected Integer numberOfTextureBuckets;
 
     @CommandLine.ArgGroup(exclusive = false)
     protected ThreadsOptions threadsOptions;
@@ -100,12 +91,11 @@ public abstract class ExportController implements Command {
             heading = "Database connection options:%n")
     protected ConnectionOptions connectionOptions;
 
-    @ConfigOption
-    private Config config;
+    @Inject
+    protected CommandHelper helper;
 
     protected static final int ARG_GROUP_ORDER = 1;
-    protected final Logger logger = LoggerManager.getInstance().getLogger(ExportController.class);
-    protected final CommandHelper helper = CommandHelper.getInstance();
+    protected final Logger logger = LoggerFactory.getLogger(ExportController.class);
     private final Object lock = new Object();
     private volatile boolean shouldRun = true;
 
@@ -113,18 +103,24 @@ public abstract class ExportController implements Command {
 
     protected abstract OutputFormatOptions getFormatOptions(ConfigObject<OutputFormatOptions> formatOptions) throws ExecutionException;
 
-    protected void initialize(ExportOptions exportOptions, WriteOptions writeOptions, DatabaseManager databaseManager) throws ExecutionException {
+    protected void beforeExport(ExportOptions exportOptions, WriteOptions writeOptions, DatabaseAdapter adapter) throws ExecutionException {
+    }
+
+    protected void beforeTileExport(QueryContext context, ExportOptions exportOptions, WriteOptions writeOptions, DatabaseAdapter adapter) throws ExecutionException {
+    }
+
+    protected void afterExport(boolean success, FeatureStatistics statistics) throws ExecutionException {
     }
 
     @Override
     public Integer call() throws ExecutionException {
-        return doExport() ?
-                CommandLine.ExitCode.OK :
-                CommandLine.ExitCode.SOFTWARE;
+        return doExport()
+                ? CommandLine.ExitCode.OK
+                : CommandLine.ExitCode.SOFTWARE;
     }
 
     protected boolean doExport() throws ExecutionException {
-        IOAdapterManager ioManager = helper.createIOAdapterManager();
+        IOAdapterManager ioManager = helper.getIOAdapterManager();
         IOAdapter ioAdapter = getIOAdapter(ioManager);
         OutputFileBuilder builder = OutputFileBuilder.newInstance()
                 .tempDirectory(helper.resolveAgainstWorkingDir(tempDirectory))
@@ -132,134 +128,168 @@ public abstract class ExportController implements Command {
                         .findFirst()
                         .orElse(null));
 
-        DatabaseManager databaseManager = helper.connect(connectionOptions, config);
+        DatabaseAdapter databaseAdapter = helper.connect(connectionOptions);
         ExportOptions exportOptions = getExportOptions();
-        WriteOptions writeOptions = getWriteOptions(exportOptions, databaseManager.getAdapter());
+        WriteOptions writeOptions = getWriteOptions(exportOptions, databaseAdapter);
         writeOptions.getFormatOptions().set(getFormatOptions(writeOptions.getFormatOptions()));
 
-        helper.logIndexStatus(Level.INFO, databaseManager.getAdapter());
-        initialize(exportOptions, writeOptions, databaseManager);
+        helper.logIndexStatus(Level.INFO, databaseAdapter);
+
+        List<FeatureExportProcessor> featureProcessors = helper.getExtensions(FeatureExportProcessor.class);
+        beforeExport(exportOptions, writeOptions, featureProcessors, databaseAdapter);
 
         Query query = getQuery(exportOptions);
-        Tiling tiling = getTiling(exportOptions);
-        FeatureStatistics statistics = new FeatureStatistics(databaseManager.getAdapter());
+        Tiling tiling = getTiling(exportOptions, writeOptions).orElse(null);
+        MetadataHelper metadataHelper = MetadataHelper.of(exportOptions, writeOptions, tiling != null, databaseAdapter);
+
+        FeatureStatistics statistics = new FeatureStatistics(databaseAdapter);
         AtomicLong counter = new AtomicLong();
 
-        try {
-            TilingHelper tilingHelper = TilingHelper.of(tiling, query, helper, databaseManager.getAdapter());
-            if (tilingHelper.isUseTiling()) {
-                logger.info("Creating {} tile(s) based on provided tiling scheme.",
-                        tilingHelper.getTileMatrix().size());
+        try (ExportQueryHelper queryHelper = ExportQueryHelper.of(tiling, query, databaseAdapter)) {
+            if (queryHelper.isUseTiling()) {
+                logger.info("Processing {} tile(s) based on provided tiling scheme.",
+                        queryHelper.getTileMatrix().size());
             }
 
-            TileIterator iterator = tilingHelper.getTileMatrix().getTileIterator();
+            TileIterator iterator = queryHelper.getTileMatrix().getTileIterator();
             while (iterator.hasNext()) {
                 Tile tile = iterator.next();
-                QueryExecutor executor = helper.getQueryExecutor(tilingHelper.getTileQuery(tile),
+                QueryContext context = queryHelper.getQueryContext(tile,
                         SqlBuildOptions.defaults()
                                 .omitDistinct(true)
-                                .withColumn(tilingHelper.isUseTiling() ? "envelope" : null),
-                        helper.resolveAgainstWorkingDir(tempDirectory),
-                        databaseManager.getAdapter());
+                                .withColumn(queryHelper.isUseTiling() ? "envelope" : null),
+                        helper.resolveAgainstWorkingDir(tempDirectory));
+                QueryExecutor executor = context.getQueryExecutor();
 
-                Path file = tilingHelper.getOutputFile(outputFileOptions.getFile(), tile);
-                FeatureStatistics tileStatistics = new FeatureStatistics(databaseManager.getAdapter());
+                beforeTileExport(context, exportOptions, writeOptions, databaseAdapter);
+
+                Path file = helper.resolveAgainstWorkingDir(getOutputFile(outputFileOptions.getFile(), tile,
+                        queryHelper));
+                FeatureStatistics tileStatistics = new FeatureStatistics(databaseAdapter);
 
                 try (OutputFile outputFile = builder.newOutputFile(file);
-                     FeatureWriter writer = createWriter(outputFile, writeOptions, query, ioAdapter)) {
-                    Exporter exporter = Exporter.newInstance();
+                     FeatureWriter writer = createWriter(outputFile, writeOptions, query, ioAdapter);
+                     Exporter exporter = Exporter.newInstance()) {
                     exportOptions.setOutputFile(outputFile);
 
-                    logger.info("{}Exporting to {} file {}.", getTileCounter(tilingHelper, tile),
+                    logger.info("{}Exporting to {} file {}.", getTileCounter(queryHelper, tile),
                             ioManager.getFileFormat(ioAdapter), outputFile.getFile());
 
-                    logger.debug("Querying features matching the request...");
-                    logger.trace("Using SQL query:\n{}", () -> helper.getFormattedSql(executor.getSelect(),
-                            databaseManager.getAdapter()));
+                    Metadata metadata = metadataHelper.getMetadata(executor, outputFile, tile);
+                    writer.writeMetadata(processMetadata(metadata));
+
+                    logger.debug("Querying features for export...");
+                    logger.trace("Using SQL query:\n{}", helper.getFormattedSql(executor.getSelect(), databaseAdapter));
 
                     long sequenceId = 1;
                     try (QueryResult result = executor.executeQuery()) {
-                        exporter.startSession(databaseManager.getAdapter(), exportOptions);
+                        exporter.startSession(databaseAdapter, exportOptions);
                         while (shouldRun && result.hasNext()) {
                             long id = result.getId();
 
-                            if (tilingHelper.isUseTiling() && !tile.isOnTile(databaseManager.getAdapter()
+                            if (queryHelper.isUseTiling() && !tile.isOnTile(databaseAdapter
                                     .getGeometryAdapter()
                                     .getEnvelope(result.get(rs -> rs.getObject("envelope"))))) {
                                 continue;
                             }
 
-                            exporter.exportFeature(id, sequenceId++).whenComplete((feature, t) -> {
-                                if (feature != null) {
-                                    try {
-                                        writer.write(feature, (success, e) -> {
-                                            if (success == Boolean.TRUE) {
-                                                tileStatistics.add(feature);
-                                                long count = counter.incrementAndGet();
-                                                if (count % 1000 == 0) {
-                                                    logger.info("{} features exported.", count);
-                                                }
-                                            } else {
-                                                abort(feature, id, e);
-                                            }
-                                        });
-                                    } catch (Throwable e) {
-                                        abort(feature, id, e);
+                            exporter.exportFeature(id, sequenceId++).whenComplete((candidate, t) -> {
+                                if (candidate == null) {
+                                    abort(null, id, writer, t);
+                                    return;
+                                }
+
+                                try {
+                                    Feature feature = processFeature(candidate, featureProcessors);
+                                    if (feature == null) {
+                                        if (writer instanceof SequentialWriter sequentialWriter) {
+                                            sequentialWriter.skip(candidate);
+                                        }
+
+                                        return;
                                     }
-                                } else {
-                                    abort(null, id, t);
+
+                                    writer.write(feature, (success, e) -> {
+                                        if (success != Boolean.TRUE) {
+                                            abort(feature, id, writer, e);
+                                            return;
+                                        }
+
+                                        tileStatistics.add(feature);
+                                        long count = counter.incrementAndGet();
+                                        if (count % 1000 == 0) {
+                                            logger.info("{} features exported.", count);
+                                        }
+                                    });
+                                } catch (Throwable e) {
+                                    abort(candidate, id, writer, e);
                                 }
                             });
                         }
-                    } finally {
-                        exporter.closeSession();
                     }
                 } catch (Throwable e) {
                     logger.warn("Database export aborted due to an error.");
                     throw new ExecutionException("A fatal error has occurred during export.", e);
                 } finally {
                     statistics.merge(tileStatistics);
-                    if (tilingHelper.isUseTiling()) {
+                    if (queryHelper.isUseTiling()) {
                         logStatistics(tileStatistics, "Tile export summary:", Level.DEBUG);
+                        if (tileStatistics.isEmpty() && writeOptions.isSkipEmptyTiles()) {
+                            logger.debug("Deleting empty tile file {}.", file);
+                            helper.deleteFileIfExists(file);
+                        }
                     }
                 }
             }
+        } catch (Throwable e) {
+            shouldRun = false;
+            throw e;
         } finally {
+            afterExport(shouldRun, statistics, featureProcessors);
             logStatistics(statistics, "Export summary:", Level.INFO);
         }
 
         return shouldRun;
     }
 
-    private FeatureWriter createWriter(OutputFile file, WriteOptions options, Query query, IOAdapter ioAdapter) throws WriteException {
-        FeatureWriter writer = ioAdapter.createWriter(file, options);
-        return query.getSorting().isPresent() ?
-                SequentialWriter.of(writer) :
-                writer;
+    protected Metadata processMetadata(Metadata metadata) throws ExecutionException {
+        return metadata;
+    }
+
+    protected Feature processFeature(Feature feature) throws ExecutionException {
+        return feature;
     }
 
     protected Query getQuery(ExportOptions exportOptions) throws ExecutionException {
         try {
-            Query query = queryOptions != null && queryOptions.getQuery() != null ?
-                    queryOptions.getQuery() :
-                    exportOptions.getQuery().orElseGet(Query::new);
+            Query query = queryOptions != null && queryOptions.getQuery() != null
+                    ? queryOptions.getQuery()
+                    : exportOptions.getQuery().orElseGet(Query::new);
 
-            return helper.setValidityFilter(query, exportOptions.getValidityOptions().orElse(null));
+            helper.setValidity(query, validityOptions);
+            exportOptions.setValidity(query.getValidity());
+            return query;
         } catch (FilterParseException e) {
             throw new ExecutionException("Failed to parse the provided CQL2 filter expression.", e);
         }
     }
 
-    protected Tiling getTiling(ExportOptions exportOptions) throws ExecutionException {
-        return tilingOptions != null ?
-                tilingOptions.getTiling() :
-                exportOptions.getTiling().orElseGet(TilingHelper::noTiling);
+    protected Optional<Tiling> getTiling(ExportOptions exportOptions, WriteOptions writeOptions) throws ExecutionException {
+        if (tilingOptions != null) {
+            if (tilingOptions.isSkipEmptyTiles()) {
+                writeOptions.setSkipEmptyTiles(true);
+            }
+
+            return Optional.ofNullable(tilingOptions.getTiling());
+        }
+
+        return exportOptions.getTiling();
     }
 
     protected ExportOptions getExportOptions() throws ExecutionException {
         ExportOptions exportOptions;
         try {
-            exportOptions = config.getOrElse(ExportOptions.class, ExportOptions::new);
+            exportOptions = helper.getConfig().getOrElse(ExportOptions.class, ExportOptions::new);
         } catch (ConfigException e) {
             throw new ExecutionException("Failed to get export options from config.", e);
         }
@@ -288,8 +318,8 @@ public abstract class ExportController implements Command {
             }
         }
 
-        if (validityOptions != null) {
-            exportOptions.setValidityOptions(validityOptions.getExportValidityOptions());
+        if (numberOfTextureBuckets != null) {
+            getAppearanceOptions(exportOptions).setNumberOfTextureBuckets(numberOfTextureBuckets);
         }
 
         return exportOptions;
@@ -298,7 +328,7 @@ public abstract class ExportController implements Command {
     protected WriteOptions getWriteOptions(ExportOptions exportOptions, DatabaseAdapter adapter) throws ExecutionException {
         WriteOptions writeOptions;
         try {
-            writeOptions = config.getOrElse(WriteOptions.class, WriteOptions::new);
+            writeOptions = helper.getConfig().getOrElse(WriteOptions.class, WriteOptions::new);
         } catch (ConfigException e) {
             throw new ExecutionException("Failed to get write options from config.", e);
         }
@@ -336,6 +366,61 @@ public abstract class ExportController implements Command {
         return writeOptions;
     }
 
+    private void beforeExport(ExportOptions exportOptions, WriteOptions writeOptions, List<FeatureExportProcessor> processors, DatabaseAdapter adapter) throws ExecutionException {
+        beforeExport(exportOptions, writeOptions, adapter);
+        for (FeatureExportProcessor processor : processors) {
+            processor.beforeExport(exportOptions, writeOptions, adapter);
+        }
+    }
+
+    private void afterExport(boolean success, FeatureStatistics statistics, List<FeatureExportProcessor> processors) throws ExecutionException {
+        ExecutionException exception = null;
+        try {
+            afterExport(success, statistics);
+        } catch (ExecutionException e) {
+            if (success) {
+                exception = e;
+            }
+        }
+
+        for (FeatureExportProcessor processor : processors) {
+            try {
+                processor.afterExport(success, statistics);
+            } catch (ExecutionException e) {
+                if (success && exception == null) {
+                    exception = e;
+                }
+            }
+        }
+
+        if (exception != null) {
+            throw exception;
+        }
+    }
+
+    private Feature processFeature(Feature feature, List<FeatureExportProcessor> processors) throws ExecutionException {
+        feature = processFeature(feature);
+        if (feature == null) {
+            return null;
+        }
+
+        for (FeatureExportProcessor processor : processors) {
+            feature = processor.process(feature);
+            if (feature == null) {
+                return null;
+            }
+        }
+
+        return feature;
+    }
+
+    private FeatureWriter createWriter(OutputFile file, WriteOptions options, Query query, IOAdapter ioAdapter) throws WriteException {
+        FeatureWriter writer = ioAdapter.createWriter(file, options);
+        return query.getSorting().isPresent()
+                ? SequentialWriter.of(writer)
+                : writer;
+    }
+
     private AppearanceOptions getAppearanceOptions(ExportOptions exportOptions) {
         AppearanceOptions appearanceOptions = exportOptions.getAppearanceOptions()
                 .orElseGet(AppearanceOptions::new);
@@ -343,32 +428,57 @@ public abstract class ExportController implements Command {
         return appearanceOptions;
     }
 
-    private String getTileCounter(TilingHelper helper, Tile tile) {
-        return helper.isUseTiling() ?
-                "[" + (tile.getRow() * helper.getTileMatrix().getColumns() + tile.getColumn() + 1) + "|" +
-                        helper.getTileMatrix().size() + "] " :
-                "";
+    private String getTileCounter(ExportQueryHelper queryHelper, Tile tile) {
+        return queryHelper.isUseTiling()
+                ? "[" + (tile.getRow() * queryHelper.getTileMatrix().getColumns() + tile.getColumn() + 1) + "|"
+                + queryHelper.getTileMatrix().size() + "] "
+                : "";
+    }
+
+    private Path getOutputFile(Path outputFile, Tile tile, ExportQueryHelper queryHelper) {
+        if (queryHelper.isUseTiling()) {
+            String input = outputFile.toString();
+            String resolved = TokenReplacer.replaceTileTokens(input, tile);
+
+            if (!resolved.equals(input)) {
+                return Path.of(resolved);
+            } else if (queryHelper.getTileMatrix().size() > 1) {
+                return getDefaultOutputFile(outputFile, tile);
+            }
+        }
+
+        return outputFile;
+    }
+
+    private Path getDefaultOutputFile(Path file, Tile tile) {
+        String suffix = "_" + tile.getColumn() + "_" + tile.getRow();
+        String fileName = file.getFileName().toString();
+        int index = fileName.lastIndexOf('.');
+        return file.resolveSibling(index > 0
+                ? fileName.substring(0, index) + suffix + fileName.substring(index)
+                : fileName + suffix);
     }
 
     private void logStatistics(FeatureStatistics statistics, String title, Level level) {
         if (!statistics.isEmpty()) {
-            logger.log(level, title);
+            logger.atLevel(level).log(title);
             statistics.logFeatureSummary(level);
         } else {
-            logger.log(level, "No features exported.");
+            logger.atLevel(level).log("No features exported.");
         }
     }
 
-    private void abort(Feature feature, long id, Throwable e) {
+    private void abort(Feature feature, long id, FeatureWriter writer, Throwable e) {
         synchronized (lock) {
             if (shouldRun) {
                 shouldRun = false;
                 logger.warn("Database export aborted due to an error.");
-                helper.logException(feature == null ?
-                        "Failed to export feature (ID: " + id + ")." :
-                        "Failed to export " + feature.getFeatureType().getLocalName() +
-                                feature.getObjectId().map(objectId -> " '" + objectId + "'").orElse("") +
-                                " (ID: " + id + ").", e);
+                helper.logException(feature == null
+                        ? "Failed to export feature (ID: " + id + ")."
+                        : "Failed to export " + feature.getFeatureType().getLocalName()
+                        + feature.getObjectId().map(objectId -> " '" + objectId + "'").orElse("") +
+                        " (ID: " + id + ").", e);
+                writer.cancel();
             }
         }
     }

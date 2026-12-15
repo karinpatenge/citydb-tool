@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.filter.encoding;
@@ -26,6 +10,7 @@ import org.citydb.database.geometry.WKTParser;
 import org.citydb.database.srs.SrsUnit;
 import org.citydb.model.geometry.Coordinate;
 import org.citydb.model.geometry.Envelope;
+import org.citydb.model.geometry.Geometry;
 import org.citydb.query.filter.common.*;
 import org.citydb.query.filter.function.Function;
 import org.citydb.query.filter.function.FunctionName;
@@ -34,16 +19,17 @@ import org.citydb.query.filter.operation.*;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
+import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class FilterTextBuilder {
     private final WKTParser wktParser = new WKTParser();
+    private final PropertyResolver propertyResolver;
+    private final Deque<PropertyRef> steps = new ArrayDeque<>();
 
-    FilterTextBuilder() {
+    FilterTextBuilder(PropertyResolver propertyResolver) {
+        this.propertyResolver = propertyResolver;
     }
 
     Expression build(Node node) throws FilterParseException {
@@ -67,7 +53,7 @@ public class FilterTextBuilder {
             case TIME_INTERVAL -> buildTimeInterval(node);
             case GEOMETRY_LITERAL -> buildGeometryLiteral(node);
             case IDENTIFIER -> buildIdentifier(node);
-            case PROPERTY_REF -> buildPropertyRef(node);
+            case PROPERTY_REF -> buildProperty(node);
             case SYNTAX -> throw new FilterParseException("Unsupported node type '" + node.getType() + "'.");
             default -> null;
         };
@@ -308,9 +294,9 @@ public class FilterTextBuilder {
     }
 
     private BooleanLiteral buildBooleanLiteral(Node node) {
-        return node.getToken().getType() == TextToken.TRUE ?
-                BooleanLiteral.TRUE :
-                BooleanLiteral.FALSE;
+        return node.getToken().getType() == TextToken.TRUE
+                ? BooleanLiteral.TRUE
+                : BooleanLiteral.FALSE;
     }
 
     private StringLiteral buildStringLiteral(Node node) {
@@ -340,7 +326,12 @@ public class FilterTextBuilder {
     private GeometryExpression buildGeometryLiteral(Node node) throws FilterParseException {
         try {
             if (node.getToken().getType() == TextToken.GEOMETRYCOLLECTION) {
-                throw new FilterParseException("Geometry collections are not supported as literals.");
+                List<Geometry<?>> members = new ArrayList<>(node.getChildren().size());
+                for (Node member : node.getChildren()) {
+                    members.add(wktParser.parse(member.getToken().getValue()));
+                }
+
+                return GeometryCollectionLiteral.of(members);
             } else if (node.getToken().getType() == TextToken.BBOX) {
                 return buildBBoxLiteral(node);
             } else {
@@ -380,8 +371,25 @@ public class FilterTextBuilder {
         try {
             return buildNumericLiteral(node);
         } catch (FilterParseException e) {
-            return buildPropertyRef(node);
+            return buildProperty(node);
         }
+    }
+
+    private Expression buildProperty(Node node) throws FilterParseException {
+        PropertyRef propertyRef = buildPropertyRef(node);
+        Expression expression = propertyResolver != null
+                ? propertyResolver.resolve(propertyRef, steps.peek()).orElse(propertyRef)
+                : propertyRef;
+
+        if (node.getSign().isPresent()) {
+            if (expression instanceof NumericExpression numericExpression) {
+                numericExpression.negate();
+            } else {
+                throw new FilterParseException("Failed to apply sign to property '" + node.getToken() + "'.");
+            }
+        }
+
+        return expression;
     }
 
     private PropertyRef buildPropertyRef(Node node) throws FilterParseException {
@@ -394,7 +402,14 @@ public class FilterTextBuilder {
             }
 
             if (node.hasChildren()) {
-                Expression filter = buildExpression(node.getChildren().get(0));
+                Expression filter;
+                steps.push(child);
+                try {
+                    filter = buildExpression(node.getChildren().get(0));
+                } finally {
+                    steps.pop();
+                }
+
                 if (filter instanceof NumericLiteral index
                         && index.isInteger()
                         && index.intValue() >= 0) {
@@ -412,7 +427,7 @@ public class FilterTextBuilder {
                 }
             }
 
-            return buildSign(propertyRef, node);
+            return propertyRef;
         } else {
             throw new FilterParseException("Invalid property name '" + node.getToken() + "'.");
         }

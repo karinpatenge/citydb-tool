@@ -1,64 +1,49 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.deleter;
 
 import org.citydb.core.concurrent.CountLatch;
 import org.citydb.core.concurrent.ExecutorHelper;
+import org.citydb.core.function.CheckedConsumer;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.operation.deleter.util.DeleteLogger;
 
 import java.sql.Connection;
-import java.sql.SQLException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 
-public class Deleter {
-    private ExecutorService service;
-    private Connection connection;
+public class Deleter implements AutoCloseable {
+    private ThreadPoolExecutor service;
+    private Connection externalConnection;
     private ThreadLocal<DeleteHelper> contexts;
     private Set<DeleteHelper> helpers;
     private DeleteLogger logger;
     private CountLatch countLatch;
     private Throwable exception;
-    private TransactionMode transactionMode = TransactionMode.NO_COMMIT;
+    private TransactionMode transactionMode = TransactionMode.COMMIT_SESSION;
 
     private volatile State state = State.SESSION_NOT_STARTED;
     private volatile boolean shouldRun;
 
     public enum TransactionMode {
-        AUTO_COMMIT,
-        AUTO_ROLLBACK,
-        NO_COMMIT
+        COMMIT_BATCHES,
+        COMMIT_SESSION,
+        ROLLBACK
     }
 
     public enum State {
         SESSION_NOT_STARTED,
         SESSION_STARTED,
-        SESSION_COMMITTED,
-        SESSION_ABORTED
+        SESSION_COMPLETED,
+        SESSION_ABORTED,
+        CLOSED
     }
 
     private Deleter() {
@@ -86,6 +71,19 @@ public class Deleter {
         return this;
     }
 
+    public Optional<Connection> getConnection() {
+        return Optional.ofNullable(externalConnection);
+    }
+
+    public Deleter setConnection(Connection connection) {
+        if (state == State.SESSION_STARTED) {
+            throw new IllegalStateException("Illegal to set the connection during a session.");
+        }
+
+        externalConnection = connection;
+        return this;
+    }
+
     public State getState() {
         return state;
     }
@@ -97,35 +95,36 @@ public class Deleter {
     public Deleter startSession(DatabaseAdapter adapter, DeleteOptions options) throws DeleteException {
         if (state == State.SESSION_STARTED) {
             return this;
+        } else if (state == State.CLOSED) {
+            throw new DeleteException("Illegal to start a session after the deleter has been closed.");
         }
 
         Objects.requireNonNull(adapter, "The database adapter must not be null.");
         Objects.requireNonNull(options, "The delete options must not be null.");
 
-        try {
-            connection = adapter.getPool().getConnection(false);
-            helpers = ConcurrentHashMap.newKeySet();
-            service = ExecutorHelper.newFixedAndBlockingThreadPool(options.getNumberOfThreads() > 0 ?
-                    options.getNumberOfThreads() : 1);
+        exception = null;
+        updateService(externalConnection == null
+                && transactionMode != TransactionMode.COMMIT_SESSION
+                && options.getNumberOfThreads() > 0
+                ? options.getNumberOfThreads()
+                : 1);
 
-            countLatch = new CountLatch();
-            contexts = ThreadLocal.withInitial(() -> {
-                try {
-                    DeleteHelper helper = new DeleteHelper(adapter, connection, options, logger, transactionMode);
-                    helpers.add(helper);
-                    return helper;
-                } catch (Exception e) {
-                    shouldRun = false;
-                    throw new RuntimeException(e);
-                }
-            });
+        helpers = ConcurrentHashMap.newKeySet();
+        countLatch = new CountLatch();
+        contexts = ThreadLocal.withInitial(() -> {
+            try {
+                DeleteHelper helper = new DeleteHelper(adapter, options, logger, externalConnection, transactionMode);
+                helpers.add(helper);
+                return helper;
+            } catch (Exception e) {
+                shouldRun = false;
+                throw new RuntimeException("Failed to start delete session.", e);
+            }
+        });
 
-            state = State.SESSION_STARTED;
-            shouldRun = true;
-            return this;
-        } catch (Exception e) {
-            throw new DeleteException("Failed to start delete session.", e);
-        }
+        state = State.SESSION_STARTED;
+        shouldRun = true;
+        return this;
     }
 
     public CompletableFuture<Boolean> deleteFeature(long id) {
@@ -154,74 +153,124 @@ public class Deleter {
         return result;
     }
 
-    public void commitSession() throws DeleteException {
-        if (state == State.SESSION_NOT_STARTED
-                || state == State.SESSION_COMMITTED
-                || state == State.SESSION_ABORTED) {
+    public void flush() throws DeleteException {
+        if (state != State.SESSION_STARTED) {
             return;
-        } else if (transactionMode == TransactionMode.AUTO_ROLLBACK) {
-            throw new DeleteException("Illegal to commit a session in auto-rollback mode.");
         }
 
         try {
-            state = State.SESSION_COMMITTED;
-            countLatch.await();
-
-            for (DeleteHelper helper : helpers) {
-                countLatch.increment();
-                service.execute(() -> {
-                    try {
-                        helper.executeBatch(true, true);
-                        helper.close();
-                    } catch (Throwable e) {
-                        exception = e;
-                    } finally {
-                        countLatch.decrement();
-                    }
-                });
-            }
-
-            countLatch.await();
-            if (exception != null) {
-                throw exception;
-            }
+            execute(helper -> helper.executeBatch(true, false));
         } catch (Throwable e) {
             shouldRun = false;
-            throw new DeleteException("Failed to commit delete session.", e);
+            throw new DeleteException("Failed to flush delete session.", e);
+        }
+    }
+
+    public void completeSession() throws DeleteException {
+        if (state != State.SESSION_STARTED) {
+            return;
+        } else if (externalConnection == null && transactionMode == TransactionMode.ROLLBACK) {
+            throw new DeleteException("Illegal to complete a session in rollback mode.");
+        }
+
+        countLatch.await();
+        if (!shouldRun) {
+            abortSession();
+            throw new DeleteException("Failed to complete delete session because a delete has failed.");
+        }
+
+        try {
+            state = State.SESSION_COMPLETED;
+            execute(helper -> {
+                helper.executeBatch(true, externalConnection == null);
+                helper.close();
+            });
+        } catch (Throwable e) {
+            shouldRun = false;
+            closeHelpers();
+            throw new DeleteException("Failed to complete delete session.", e);
         } finally {
-            close();
+            endSession();
         }
     }
 
     public void abortSession() throws DeleteException {
-        if (state == State.SESSION_NOT_STARTED
-                || state == State.SESSION_COMMITTED
-                || state == State.SESSION_ABORTED) {
+        if (state != State.SESSION_STARTED) {
             return;
         }
 
         try {
             state = State.SESSION_ABORTED;
             countLatch.await();
-
-            for (DeleteHelper helper : helpers) {
-                helper.close();
-            }
+            closeHelpers();
         } catch (Exception e) {
             shouldRun = false;
             throw new DeleteException("Failed to abort delete session.", e);
         } finally {
-            close();
+            endSession();
         }
     }
 
-    private void close() {
-        try {
-            connection.close();
-        } catch (SQLException e) {
-            //
-        } finally {
-            service.shutdown();
+    @Override
+    public void close() throws DeleteException {
+        if (state == State.CLOSED) {
+            return;
         }
+
+        try {
+            abortSession();
+        } finally {
+            state = State.CLOSED;
+            if (service != null) {
+                service.shutdown();
+            }
+        }
+    }
+
+    private void execute(CheckedConsumer<DeleteHelper, Throwable> action) throws Throwable {
+        countLatch.await();
+        for (DeleteHelper helper : helpers) {
+            countLatch.increment();
+            service.execute(() -> {
+                try {
+                    action.accept(helper);
+                } catch (Throwable e) {
+                    exception = e;
+                } finally {
+                    countLatch.decrement();
+                }
+            });
+        }
+
+        countLatch.await();
+        if (exception != null) {
+            throw exception;
+        }
+    }
+
+    private void updateService(int threads) {
+        if (service != null && service.getMaximumPoolSize() != threads) {
+            service.shutdown();
+            service = null;
+        }
+
+        if (service == null) {
+            service = ExecutorHelper.newFixedAndBlockingThreadPool(threads);
+        }
+    }
+
+    private void closeHelpers() {
+        for (DeleteHelper helper : helpers) {
+            try {
+                helper.close();
+            } catch (Exception e) {
+                //
+            }
+        }
+    }
+
+    private void endSession() {
+        helpers = null;
+        contexts = null;
     }
 }

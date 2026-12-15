@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.adapter;
@@ -31,9 +15,8 @@ import org.citydb.database.schema.SchemaException;
 import org.citydb.database.srs.SpatialReference;
 
 import java.sql.Connection;
-import java.sql.ResultSet;
+import java.sql.Driver;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.util.Objects;
 import java.util.Properties;
 
@@ -44,7 +27,7 @@ public abstract class DatabaseAdapter {
     private GeometryAdapter geometryAdapter;
     private DatabaseMetadata databaseMetadata;
 
-    public abstract Class<?> getDriverClass();
+    public abstract Class<? extends Driver> getDriverClass();
 
     public abstract int getDefaultPort();
 
@@ -79,7 +62,7 @@ public abstract class DatabaseAdapter {
             }
 
             databaseMetadata = DatabaseMetadata.of(version,
-                    getDatabaseSrs(connection),
+                    getDatabaseSrs(schema, connection),
                     isChangelogEnabled(schema, connection),
                     connection.getMetaData(),
                     schemaAdapter::getVendorProductString,
@@ -107,7 +90,7 @@ public abstract class DatabaseAdapter {
         return pool;
     }
 
-    public final String getDatabaseName() {
+    public final String getDatabaseType() {
         DatabaseType databaseType = getClass().getAnnotation(DatabaseType.class);
         return databaseType != null ? databaseType.name() : null;
     }
@@ -124,59 +107,46 @@ public abstract class DatabaseAdapter {
     }
 
     private Version getCityDBVersion(Connection connection) throws DatabaseException {
-        try (Statement stmt = connection.createStatement();
-             ResultSet rs = stmt.executeQuery(schemaAdapter.getCityDBVersion())) {
-            if (rs.next()) {
-                Version version = Version.of(rs.getInt("major_version"),
-                        rs.getInt("minor_version"),
-                        rs.getInt("minor_revision"),
-                        rs.getString("version"));
-
-                if (!DatabaseConstants.VERSION_SUPPORT.isSupported(version)) {
-                    throw new DatabaseVersionException("The " + DatabaseConstants.CITYDB_SHORT_NAME +
-                            " version " + version + " is not supported. " +
-                            "Supported versions are " + DatabaseConstants.VERSION_SUPPORT + ".");
-                }
-
-                return version;
+        try {
+            Version version = schemaAdapter.getCityDBVersion(connection);
+            if (version == null) {
+                throw new DatabaseException("Failed to retrieve the version of the " +
+                        DatabaseConstants.CITYDB_SHORT_NAME + ".");
             }
-        } catch (SQLException e) {
-            throw new DatabaseException("Failed to retrieve the version of the 3DCityDB.", e);
-        }
 
-        throw new DatabaseException("Failed to retrieve the version of the 3DCityDB.");
+            if (!DatabaseConstants.VERSION_SUPPORT.isSupported(version)) {
+                throw new DatabaseVersionException("The " + DatabaseConstants.CITYDB_SHORT_NAME +
+                        " version " + version + " is not supported. " +
+                        "Supported versions are " + DatabaseConstants.VERSION_SUPPORT + ".");
+            }
+
+            return version;
+        } catch (SQLException e) {
+            throw new DatabaseException("Failed to retrieve the version of the " +
+                    DatabaseConstants.CITYDB_SHORT_NAME + ".", e);
+        }
     }
 
     private boolean schemaExists(String schemaName, Version version, Connection connection) throws DatabaseException {
-        try (Statement stmt = connection.createStatement();
-             ResultSet rs = stmt.executeQuery(schemaAdapter.getSchemaExists(schemaName, version))) {
-            return rs.next() && rs.getBoolean(1);
+        try {
+            return schemaAdapter.schemaExists(schemaName, version, connection);
         } catch (SQLException e) {
             throw new DatabaseException("Failed to verify whether '" + schemaName + "' is a 3DCityDB schema.", e);
         }
     }
 
-    private SpatialReference getDatabaseSrs(Connection connection) throws DatabaseException {
-        try (Statement stmt = connection.createStatement();
-             ResultSet rs = stmt.executeQuery(schemaAdapter.getDatabaseSrs())) {
-            if (rs.next()) {
-                return SpatialReference.of(rs.getInt("srid"),
-                        schemaAdapter.getSpatialReferenceType(rs.getString("coord_ref_sys_kind")),
-                        rs.getString("coord_ref_sys_name"),
-                        rs.getString("srs_name"),
-                        rs.getString("wktext"));
-            }
+    private SpatialReference getDatabaseSrs(String schemaName, Connection connection) throws DatabaseException {
+        try {
+            return geometryAdapter.getSrsHelper().getDatabaseSrs(schemaName, connection).orElseThrow(() ->
+                    new DatabaseException("Failed to retrieve the spatial reference system of the 3DCityDB."));
         } catch (SQLException e) {
             throw new DatabaseException("Failed to retrieve the spatial reference system of the 3DCityDB.", e);
         }
-
-        throw new DatabaseException("Failed to retrieve the spatial reference system of the 3DCityDB.");
     }
 
     private boolean isChangelogEnabled(String schemaName, Connection connection) throws DatabaseException {
-        try (Statement stmt = connection.createStatement();
-             ResultSet rs = stmt.executeQuery(schemaAdapter.getChangelogEnabled(schemaName))) {
-            return rs.next() && rs.getBoolean(1);
+        try {
+            return schemaAdapter.getChangelogHelper().isChangelogEnabled(schemaName, connection);
         } catch (SQLException e) {
             throw new DatabaseException("Failed to verify whether the changelog is enabled for the 3DCityDB.", e);
         }

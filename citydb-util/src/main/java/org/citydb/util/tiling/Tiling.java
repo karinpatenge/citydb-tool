@@ -1,28 +1,10 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.util.tiling;
 
-import com.alibaba.fastjson2.JSONWriter;
-import com.alibaba.fastjson2.annotation.JSONField;
 import org.citydb.config.SerializableConfig;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.geometry.GeometryException;
@@ -32,6 +14,8 @@ import org.citydb.model.encoding.EnvelopeReader;
 import org.citydb.model.encoding.EnvelopeWriter;
 import org.citydb.model.geometry.Envelope;
 import org.citydb.util.tiling.options.TileMatrixOrigin;
+import tools.jackson.databind.annotation.JsonDeserialize;
+import tools.jackson.databind.annotation.JsonSerialize;
 
 import java.sql.SQLException;
 import java.util.Objects;
@@ -39,10 +23,10 @@ import java.util.Optional;
 
 @SerializableConfig(name = "tilingOptions")
 public class Tiling {
-    @JSONField(serializeUsing = EnvelopeWriter.class, deserializeUsing = EnvelopeReader.class)
+    @JsonSerialize(using = EnvelopeWriter.class)
+    @JsonDeserialize(using = EnvelopeReader.class)
     private Envelope extent;
     private TilingScheme scheme;
-    @JSONField(serializeFeatures = JSONWriter.Feature.WriteEnumUsingToString)
     private TileMatrixOrigin tileMatrixOrigin = TileMatrixOrigin.TOP_LEFT;
 
     public static Tiling newInstance() {
@@ -91,11 +75,11 @@ public class Tiling {
 
         Envelope extent;
         try {
-            SpatialReference reference = adapter.getGeometryAdapter().getSpatialReference(this.extent)
+            SpatialReference reference = adapter.getGeometryAdapter().getSrsHelper().getSpatialReference(this.extent)
                     .orElse(adapter.getDatabaseMetadata().getSpatialReference());
-            extent = reference.getSRID() != adapter.getDatabaseMetadata().getSpatialReference().getSRID() ?
-                    adapter.getGeometryAdapter().transform(this.extent) :
-                    this.extent;
+            extent = reference.getSRID() != adapter.getDatabaseMetadata().getSpatialReference().getSRID()
+                    ? adapter.getGeometryAdapter().transform(this.extent)
+                    : this.extent;
         } catch (GeometryException | SrsException | SQLException e) {
             throw new TilingException("Failed to transform the tiling extent to the database SRS.", e);
         }

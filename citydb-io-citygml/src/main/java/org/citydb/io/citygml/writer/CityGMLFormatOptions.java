@@ -1,28 +1,10 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.writer;
 
-import com.alibaba.fastjson2.JSONWriter;
-import com.alibaba.fastjson2.annotation.JSONField;
 import org.citydb.config.SerializableConfig;
 import org.citydb.io.citygml.writer.options.AddressMode;
 import org.citydb.io.writer.options.OutputFormatOptions;
@@ -30,19 +12,21 @@ import org.citygml4j.core.model.CityGMLVersion;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @SerializableConfig(name = "CityGML")
 public class CityGMLFormatOptions implements OutputFormatOptions {
-    @JSONField(serializeFeatures = JSONWriter.Feature.WriteEnumUsingToString)
     private CityGMLVersion version = CityGMLVersion.v3_0;
     private boolean prettyPrint = true;
     private boolean useLod4AsLod3;
     private boolean mapLod0RoofEdge;
     private boolean mapLod1MultiSurfaces;
-    @JSONField(serializeFeatures = JSONWriter.Feature.WriteEnumUsingToString)
     private AddressMode addressMode = AddressMode.COLUMNS_FIRST;
     private List<String> xslTransforms;
+    private Map<String, String> prefixes;
+    private Map<String, String> schemaLocations;
 
     public CityGMLVersion getVersion() {
         return version != null ? version : CityGMLVersion.v3_0;
@@ -122,6 +106,56 @@ public class CityGMLFormatOptions implements OutputFormatOptions {
     public CityGMLFormatOptions addXslTransform(String xslTransform) {
         if (xslTransform != null) {
             getXslTransforms().add(xslTransform);
+        }
+
+        return this;
+    }
+
+    public boolean hasPrefixes() {
+        return prefixes != null && !prefixes.isEmpty();
+    }
+
+    public Map<String, String> getPrefixes() {
+        if (prefixes == null) {
+            prefixes = new HashMap<>();
+        }
+
+        return prefixes;
+    }
+
+    public CityGMLFormatOptions setPrefixes(Map<String, String> prefixes) {
+        this.prefixes = prefixes;
+        return this;
+    }
+
+    public CityGMLFormatOptions setPrefix(String namespace, String prefix) {
+        if (namespace != null && prefix != null) {
+            getPrefixes().put(namespace, prefix);
+        }
+
+        return this;
+    }
+
+    public boolean hasSchemaLocations() {
+        return schemaLocations != null && !schemaLocations.isEmpty();
+    }
+
+    public Map<String, String> getSchemaLocations() {
+        if (schemaLocations == null) {
+            schemaLocations = new HashMap<>();
+        }
+
+        return schemaLocations;
+    }
+
+    public CityGMLFormatOptions setSchemaLocations(Map<String, String> schemaLocations) {
+        this.schemaLocations = schemaLocations;
+        return this;
+    }
+
+    public CityGMLFormatOptions setSchemaLocation(String namespace, String schemaLocation) {
+        if (namespace != null && schemaLocation != null) {
+            getSchemaLocations().put(namespace, schemaLocation);
         }
 
         return this;

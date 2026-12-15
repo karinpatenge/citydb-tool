@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.builder.schema;
@@ -25,6 +9,7 @@ import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.schema.*;
 import org.citydb.model.common.Name;
 import org.citydb.model.common.Namespaces;
+import org.citydb.model.common.PrefixedName;
 import org.citydb.query.builder.common.TypeCast;
 import org.citydb.query.filter.literal.PropertyRef;
 
@@ -106,9 +91,9 @@ public class SchemaPathBuilder {
 
                 propertyRef.getFilter().ifPresent(child::setPredicate);
                 parent.child(child);
-                parent = propertyRef.getChild().isPresent() ?
-                        appendTarget(child, propertyRef.getChild().get()) :
-                        child;
+                parent = propertyRef.getChild().isPresent()
+                        ? appendTarget(child, propertyRef.getChild().get())
+                        : appendFilterTarget(child);
             } while ((propertyRef = propertyRef.getChild().orElse(null)) != null);
         }
 
@@ -122,16 +107,13 @@ public class SchemaPathBuilder {
 
     private Node getNode(PropertyRef propertyRef, Node parent, boolean useGenericsAsFallback) throws SchemaPathException {
         Name name = getName(propertyRef);
-        Node node = null;
-        if (parent.getSchemaObject() instanceof FeatureType type) {
-            node = getNode(name, type);
-        } else if (parent.getSchemaObject() instanceof DataType type) {
-            node = getNode(name, type);
-        } else if (parent.getSchemaObject() instanceof Property property) {
-            node = getNode(name, property);
-        } else if (parent.getSchemaObject() instanceof GenericAttribute attribute) {
-            node = getNode(name, attribute);
-        }
+        Node node = switch (parent.getSchemaObject()) {
+            case FeatureType type -> getNode(name, type);
+            case DataType type -> getNode(name, type);
+            case Property property -> getNode(name, property);
+            case GenericAttribute attribute -> getNode(name, attribute);
+            case null, default -> null;
+        };
 
         return node != null ? node : getNode(propertyRef, name, parent, useGenericsAsFallback);
     }
@@ -172,7 +154,8 @@ public class SchemaPathBuilder {
                 && (name.getNamespace().equals(Namespaces.GENERICS)
                 || name.getNamespace().equals(Namespaces.EMPTY_NAMESPACE))) {
             Table table = getTable(parent);
-            if (table == Table.FEATURE || table == Table.PROPERTY) {
+            if ((parent.getSchemaObject() instanceof FeatureType || parent.getSchemaObject() instanceof GenericAttribute)
+                    && (table == Table.FEATURE || table == Table.PROPERTY)) {
                 GenericAttribute attribute = GenericAttribute.of(name);
                 if (propertyRef.getTypeCast().isPresent()) {
                     attribute.setType(propertyRef.getTypeCast()
@@ -194,7 +177,7 @@ public class SchemaPathBuilder {
 
     private Property getProperty(Name name, Type<?> type) {
         do {
-            Property property = getProperty(name, type.getProperties());
+            Property property = getProperty(name, type.getDeclaredProperties());
             if (property != null) {
                 return property;
             }
@@ -236,8 +219,16 @@ public class SchemaPathBuilder {
         return type != DataType.UNDEFINED ? type : null;
     }
 
-    private Name getName(PropertyRef propertyRef) {
-        return schemaMapping.resolvePrefixedName(propertyRef.getName());
+    private Name getName(PropertyRef propertyRef) throws SchemaPathException {
+        PrefixedName name = propertyRef.getName();
+        String prefix = name.getPrefix().orElse(null);
+        if (prefix != null
+                && name.getNamespace().equals(Namespaces.EMPTY_NAMESPACE)
+                && schemaMapping.getNamespaceByAlias(prefix) == Namespace.UNDEFINED) {
+            throw new SchemaPathException("The namespace prefix '" + prefix + "' of '" + name + "' is undefined.");
+        }
+
+        return schemaMapping.resolvePrefixedName(name);
     }
 
     private Table getTable(Node node) {
@@ -256,6 +247,21 @@ public class SchemaPathBuilder {
     }
 
     private Node appendTarget(Node parent, PropertyRef childRef) throws SchemaPathException {
+        SchemaObject target = getTarget(parent);
+        return target != null && getNode(childRef, parent, false) == null
+                ? parent.child(Node.of(target))
+                : parent;
+    }
+
+    private Node appendFilterTarget(Node node) {
+        return node.getPredicate().isPresent()
+                && node.getSchemaObject() instanceof DataType
+                && getTarget(node) instanceof FeatureType target
+                ? node.child(Node.of(target))
+                : node;
+    }
+
+    private SchemaObject getTarget(Node parent) {
         SchemaObject target = null;
         if (parent.getSchemaObject() instanceof Property property) {
             if (property.getTargetFeature().isPresent()) {
@@ -282,9 +288,7 @@ public class SchemaPathBuilder {
             }
         }
 
-        return target != null && getNode(childRef, parent, false) == null ?
-                parent.child(Node.of(target)) :
-                parent;
+        return target;
     }
 
     private boolean isValidTarget(FeatureType featureType, Node node) {

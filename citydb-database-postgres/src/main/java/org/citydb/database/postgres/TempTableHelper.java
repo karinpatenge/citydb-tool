@@ -1,35 +1,26 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.postgres;
 
 import org.citydb.database.adapter.DatabaseAdapter;
 
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 public class TempTableHelper implements org.citydb.database.util.TempTableHelper {
     private final DatabaseAdapter adapter;
 
     TempTableHelper(DatabaseAdapter adapter) {
         this.adapter = adapter;
+    }
+
+    @Override
+    public String getSchema() {
+        return adapter.getConnectionDetails().getSchema();
     }
 
     @Override
@@ -89,11 +80,36 @@ public class TempTableHelper implements org.citydb.database.util.TempTableHelper
 
     @Override
     public String getCreateTempTable(String name, Map<String, String> columns) {
-        return "create unlogged table " + adapter.getConnectionDetails().getSchema() + "." + name + " (" +
+        return "create unlogged table " + getSchema() + "." + name + " (" +
                 columns.entrySet().stream()
                         .map(e -> e.getKey() + " " + e.getValue())
                         .reduce((a, b) -> a + ", " + b)
                         .orElse("") +
                 ")";
+    }
+
+    @Override
+    public String getCreateTempTableIndex(String indexName, String tableName, List<String> columns,
+                                          boolean ignoreNulls) {
+        String sql = "create index " + indexName + " on " + getSchema() + "." + tableName +
+                " (" + String.join(", ", columns) + ")";
+
+        if (ignoreNulls) {
+            sql += " where " + columns.stream()
+                    .map(column -> column + " is not null")
+                    .collect(Collectors.joining(" and "));
+        }
+
+        return sql;
+    }
+
+    @Override
+    public String getAnalyzeTempTable(String name) {
+        return "analyze " + getSchema() + "." + name;
+    }
+
+    @Override
+    public String getDropTempTable(String name) {
+        return "drop table " + getSchema() + "." + name;
     }
 }

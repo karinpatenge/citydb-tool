@@ -1,38 +1,22 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.importer.duplicate;
 
-import org.apache.logging.log4j.Logger;
 import org.citydb.cli.ExecutionException;
 import org.citydb.cli.importer.ImportOptions;
 import org.citydb.cli.importer.filter.Filter;
 import org.citydb.cli.importer.options.ImportMode;
-import org.citydb.cli.logging.LoggerManager;
 import org.citydb.core.cache.PersistentMapStore;
 import org.citydb.core.concurrent.CountLatch;
 import org.citydb.core.concurrent.ExecutorHelper;
 import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.io.reader.FeatureReader;
 import org.citydb.model.feature.Feature;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Deque;
@@ -43,7 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class DuplicateController implements AutoCloseable {
-    private final Logger logger = LoggerManager.getInstance().getLogger(DuplicateController.class);
+    private final Logger logger = LoggerFactory.getLogger(DuplicateController.class);
     private final ImportOptions options;
     private final DatabaseAdapter adapter;
     private final boolean preview;
@@ -71,19 +55,25 @@ public class DuplicateController implements AutoCloseable {
     public Result processDuplicates(FeatureReader reader, Filter filter) throws ExecutionException {
         Count count = findDuplicates(reader, filter);
         if (count.duplicatesInFile > 0) {
-            if (options.getMode() == ImportMode.SKIP_EXISTING) {
+            ImportMode mode = options.getMode();
+            if (mode == ImportMode.SKIP_EXISTING) {
                 if (count.duplicatesInFile == count.features) {
                     return Result.SKIP_FILE;
                 } else {
                     logger.info("Skipping {} duplicates from input file.", count.duplicatesInFile());
                 }
-            } else if (options.getMode() == ImportMode.DELETE_EXISTING
-                    || options.getMode() == ImportMode.TERMINATE_EXISTING) {
-                logger.info("Deleting {} duplicates from database{}...", count.duplicatesInDatabase,
+            } else if (mode == ImportMode.DELETE_EXISTING
+                    || mode == ImportMode.TERMINATE_EXISTING) {
+                logger.info("{} {} duplicates in the database{}...",
+                        mode == ImportMode.DELETE_EXISTING ? "Deleting" : "Terminating",
+                        count.duplicatesInDatabase,
                         preview ? " in preview mode" : "");
+
                 DuplicateDeleter deleter = new DuplicateDeleter(options, adapter, preview);
                 deleter.deleteDuplicates(store.getOrCreateMap("database-ids"));
-                logger.info("Successfully deleted duplicates. Importing features...");
+
+                logger.info("Successfully {} duplicates. Importing features...",
+                        mode == ImportMode.DELETE_EXISTING ? "deleted" : "terminated");
             }
         }
 
@@ -105,9 +95,9 @@ public class DuplicateController implements AutoCloseable {
         Map<Long, Boolean> databaseIds = store.getOrCreateMap("database-ids");
 
         Deque<DuplicateFinder> finders = new ConcurrentLinkedDeque<>();
-        ExecutorService service = ExecutorHelper.newFixedAndBlockingThreadPool(options.getNumberOfThreads() > 0 ?
-                options.getNumberOfThreads() :
-                Math.max(2, Runtime.getRuntime().availableProcessors()));
+        ExecutorService service = ExecutorHelper.newFixedAndBlockingThreadPool(options.getNumberOfThreads() > 0
+                ? options.getNumberOfThreads()
+                : Math.max(2, Runtime.getRuntime().availableProcessors()));
 
         CountLatch countLatch = new CountLatch();
         ThreadLocal<DuplicateFinder> contexts = ThreadLocal.withInitial(() -> {
@@ -116,14 +106,14 @@ public class DuplicateController implements AutoCloseable {
                 finders.add(finder);
                 return finder;
             } catch (Exception e) {
-                throw new RuntimeException(e);
+                throw new RuntimeException("Failed to create duplicate finder.", e);
             }
         });
 
         AtomicInteger counter = new AtomicInteger();
         try {
             filter.saveState();
-            reader.read(feature -> {
+            reader.prepass(feature -> {
                 countLatch.increment();
                 service.execute(() -> {
                     try {

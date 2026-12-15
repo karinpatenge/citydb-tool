@@ -1,34 +1,21 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.operation.exporter.hierarchy;
 
 import org.citydb.model.address.Address;
 import org.citydb.model.appearance.Appearance;
+import org.citydb.model.appearance.AppearanceDescriptor;
 import org.citydb.model.feature.Feature;
 import org.citydb.model.geometry.Geometry;
 import org.citydb.model.geometry.ImplicitGeometry;
 import org.citydb.model.property.Property;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class Hierarchy {
@@ -36,6 +23,7 @@ public class Hierarchy {
     private final Map<Long, Geometry<?>> geometries = new HashMap<>();
     private final Map<Long, ImplicitGeometry> implicitGeometries = new HashMap<>();
     private final Map<Long, Appearance> appearances = new HashMap<>();
+    private final Map<Long, List<Appearance>> implicitGeometryAppearances = new HashMap<>();
     private final Map<Long, Address> addresses = new HashMap<>();
     private final Map<Long, Property<?>> properties = new HashMap<>();
 
@@ -92,9 +80,19 @@ public class Hierarchy {
         return id != null ? appearances.get(id) : null;
     }
 
+    public Map<Long, List<Appearance>> getImplicitGeometryAppearances() {
+        return implicitGeometryAppearances;
+    }
+
     public void addAppearance(long id, Appearance appearance) {
         if (appearance != null) {
             appearances.put(id, appearance);
+            appearance.getDescriptor()
+                    .map(AppearanceDescriptor::getImplicitGeometryId)
+                    .filter(implicitGeometryId -> implicitGeometryId != 0)
+                    .ifPresent(implicitGeometryId -> implicitGeometryAppearances
+                            .computeIfAbsent(implicitGeometryId, k -> new ArrayList<>())
+                            .add(appearance));
         }
     }
 

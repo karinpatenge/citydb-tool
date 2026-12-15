@@ -1,144 +1,103 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.plugin;
 
-import com.alibaba.fastjson2.JSON;
-import org.citydb.core.concurrent.LazyCheckedInitializer;
+import org.citydb.core.json.JsonMapping;
 import org.citydb.plugin.metadata.PluginMetadata;
 
-import java.net.MalformedURLException;
+import java.io.InputStream;
+import java.net.URI;
 import java.net.URL;
-import java.net.URLClassLoader;
-import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.*;
-import java.util.stream.Stream;
 
 public class PluginManager {
-    private static final PluginManager instance = new PluginManager();
     private final Map<String, Plugin> plugins = new HashMap<>();
     private final Map<Class<? extends Extension>, ExtensionInfo> extensions = new HashMap<>();
-    private Map<String, List<PluginException>> exceptions;
-    private ClassLoader loader;
 
-    private record ExtensionInfo(LazyCheckedInitializer<Extension, PluginException> extension, Plugin plugin) {
+    private record ExtensionInfo(Extension extension, Plugin plugin) {
     }
 
     private PluginManager() {
     }
 
-    public static PluginManager getInstance() {
-        return instance;
+    public static PluginManager newInstance() {
+        return new PluginManager();
     }
 
-    public PluginManager load() {
+    public List<PluginException> load() {
         return load(Thread.currentThread().getContextClassLoader());
     }
 
-    public PluginManager load(Path pluginsDirectory) throws PluginException {
-        return load(pluginsDirectory, Thread.currentThread().getContextClassLoader());
-    }
-
-    public PluginManager load(Path pluginsDirectory, ClassLoader loader) throws PluginException {
-        List<URL> urls = new ArrayList<>();
-        if (Files.exists(pluginsDirectory)) {
-            try (Stream<Path> stream = Files.walk(pluginsDirectory, FileVisitOption.FOLLOW_LINKS)
-                    .filter(Files::isRegularFile)
-                    .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar"))) {
-                stream.forEach(path -> {
-                    try {
-                        urls.add(path.toUri().toURL());
-                    } catch (MalformedURLException e) {
-                        //
-                    }
-                });
-            } catch (Exception e) {
-                throw new PluginException("Failed to load plugins from " + pluginsDirectory + ".", e);
-            }
-        }
-
-        return !urls.isEmpty() ?
-                load(URLClassLoader.newInstance(urls.toArray(URL[]::new), loader)) :
-                load(loader);
-    }
-
-    public PluginManager load(ClassLoader loader) {
+    public List<PluginException> load(ClassLoader loader) {
+        List<PluginException> failures = new ArrayList<>();
         for (Plugin plugin : ServiceLoader.load(Plugin.class, loader)) {
-            if ((exceptions != null
-                    && exceptions.containsKey(plugin.getClass().getName()))
-                    || plugins.containsKey(plugin.getClass().getName())) {
+            if (plugins.containsKey(plugin.getClass().getName())) {
                 continue;
             }
 
             try {
                 register(plugin, false);
             } catch (PluginException e) {
-                addException(plugin, "Failed to load the plugin " + plugin.getClass().getName() + ".", e);
+                failures.add(new PluginException("Failed to load plugin " +
+                        plugin.getClass().getName() + ".", e));
             }
         }
 
-        this.loader = loader;
-        return this;
+        return failures;
     }
 
-    public PluginManager register(Plugin plugin) throws PluginException {
-        return register(plugin, false);
+    public void register(Plugin plugin) throws PluginException {
+        register(plugin, false);
     }
 
-    public PluginManager register(Plugin plugin, boolean overwriteExisting) throws PluginException {
+    public void register(Plugin plugin, boolean overwriteExisting) throws PluginException {
         if (!overwriteExisting && plugins.containsKey(plugin.getClass().getName())) {
             throw new PluginException("A plugin of type " + plugin.getClass().getName() +
                     " has already been registered.");
         }
 
-        PluginMetadata metadata;
+        deregisterPlugin(plugin);
+
+        PluginException exception = null;
         try {
-            metadata = JSON.parseObject(plugin.getClass().getResource("plugin.json"), PluginMetadata.class);
+            PluginMetadata metadata = loadOrCreateMetadata(plugin);
+            plugin.initialize(metadata, plugin.getBasePath() == null
+                    ? findBasePath(plugin)
+                    : plugin.getBasePath());
+        } catch (PluginException e) {
+            exception = e;
+        }
+
+        try {
+            plugin.getExtensions().stream()
+                    .filter(Objects::nonNull)
+                    .forEach(extension -> extensions.put(extension.getClass(), new ExtensionInfo(extension, plugin)));
         } catch (Exception e) {
-            throw new PluginException("Failed to load plugin metadata from plugin.json.", e);
+            if (exception == null) {
+                exception = new PluginException("Failed to load extensions for plugin " +
+                        plugin.getClass().getName() + ".", e);
+            }
         }
 
-        List<Class<? extends Extension>> types = plugin.getExtensions();
-        if (types != null) {
-            types.forEach(type -> extensions.put(type, new ExtensionInfo(
-                    LazyCheckedInitializer.of(() -> {
-                        try {
-                            return type.getDeclaredConstructor().newInstance();
-                        } catch (Exception e) {
-                            throw new PluginException("Failed to initialize extension " +
-                                    type.getName() + ".", e);
-                        }
-                    }),
-                    plugin
-            )));
-        }
+        plugins.put(plugin.getClass().getName(), plugin);
 
-        plugins.put(plugin.getClass().getName(), plugin.initialize(metadata));
-        return this;
+        if (exception != null) {
+            plugin.setEnabled(false);
+            throw exception;
+        }
     }
 
-    public ClassLoader getClassLoader() {
-        return loader != null ? loader : Thread.currentThread().getContextClassLoader();
+    public void deregisterPlugin(Plugin plugin) {
+        Plugin registered = plugins.remove(plugin.getClass().getName());
+        if (registered != null) {
+            extensions.entrySet().removeIf(e -> e.getValue().plugin() == registered);
+        }
     }
 
     public List<Plugin> getPlugins() {
@@ -147,42 +106,93 @@ public class PluginManager {
 
     public Plugin getPlugin(Extension extension) {
         ExtensionInfo extensionInfo = extensions.get(extension.getClass());
-        return extensionInfo != null ? extensionInfo.plugin : null;
+        return extensionInfo != null ? extensionInfo.plugin() : null;
     }
 
-    public <T extends Extension> List<T> getExtensionsIfEnabled(Class<T> type) throws PluginException {
+    public <T extends Extension> List<T> getExtensionsIfEnabled(Class<T> type) {
         return getExtensions(type, true);
     }
 
-    public <T extends Extension> List<T> getAllExtensions(Class<T> type) throws PluginException {
+    public <T extends Extension> List<T> getAllExtensions(Class<T> type) {
         return getExtensions(type, false);
     }
 
-    private <T extends Extension> List<T> getExtensions(Class<T> type, boolean onlyEnabled) throws PluginException {
+    private <T extends Extension> List<T> getExtensions(Class<T> type, boolean onlyEnabled) {
         List<T> extensions = new ArrayList<>();
         for (Map.Entry<Class<? extends Extension>, ExtensionInfo> entry : this.extensions.entrySet()) {
-            if ((!onlyEnabled || entry.getValue().plugin.isEnabled()) && type.isAssignableFrom(entry.getKey())) {
-                extensions.add(type.cast(entry.getValue().extension.get()));
+            if ((!onlyEnabled || entry.getValue().plugin().isEnabled()) && type.isAssignableFrom(entry.getKey())) {
+                extensions.add(type.cast(entry.getValue().extension()));
             }
         }
 
         return extensions;
     }
 
-    public boolean hasExceptions() {
-        return exceptions != null && !exceptions.isEmpty();
+    private PluginMetadata loadOrCreateMetadata(Plugin plugin) throws PluginException {
+        Class<?> type = plugin.getClass();
+        try {
+            URL resource = type.getResource("plugin.json");
+            PluginMetadata metadata = null;
+            if (resource != null) {
+                try (InputStream stream = resource.openStream()) {
+                    metadata = JsonMapping.mapper().readValue(stream, PluginMetadata.class);
+                }
+            }
+
+            if (metadata == null) {
+                metadata = new PluginMetadata();
+            }
+
+            if (metadata.getName().isEmpty()) {
+                metadata.setName(type.getName());
+            }
+
+            return metadata;
+        } catch (Exception e) {
+            throw new PluginException("Failed to load plugin metadata from plugin.json.", e);
+        }
     }
 
-    public Map<String, List<PluginException>> getExceptions() {
-        return exceptions != null ? exceptions : Collections.emptyMap();
-    }
-
-    private void addException(Plugin plugin, String message, Exception cause) {
-        if (exceptions == null) {
-            exceptions = new HashMap<>();
+    private Path findBasePath(Plugin plugin) {
+        Class<?> type = plugin.getClass();
+        try {
+            URL location = type.getProtectionDomain()
+                    .getCodeSource()
+                    .getLocation();
+            if (location != null) {
+                Path path = Paths.get(location.toURI());
+                return Files.isRegularFile(path) ? path.getParent() : path;
+            }
+        } catch (Exception e) {
+            //
         }
 
-        exceptions.computeIfAbsent(plugin.getClass().getName(), v -> new ArrayList<>())
-                .add(new PluginException(message, cause));
+        try {
+            URL resource = type.getResource(type.getSimpleName() + ".class");
+            if (resource != null) {
+                String classFile = type.getName().replace('.', '/') + ".class";
+                String location = resource.toString();
+                if (!location.endsWith(classFile)) {
+                    return null;
+                }
+
+                String base = location.substring(0, location.length() - classFile.length());
+                if (base.startsWith("jar:")) {
+                    int separator = base.indexOf("!/");
+                    if (separator < 0) {
+                        return null;
+                    }
+
+                    base = base.substring(4, separator);
+                }
+
+                Path path = Paths.get(URI.create(base));
+                return Files.isRegularFile(path) ? path.getParent() : path;
+            }
+        } catch (Exception e) {
+            //
+        }
+
+        return null;
     }
 }

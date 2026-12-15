@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.model.feature;
@@ -24,20 +8,17 @@ package org.citydb.model.feature;
 import org.citydb.model.common.*;
 import org.citydb.model.geometry.Envelope;
 import org.citydb.model.property.*;
+import org.citydb.model.util.CopySession;
 import org.citydb.model.util.GeometryInfo;
 import org.citydb.model.walker.ModelWalker;
 
 import java.time.OffsetDateTime;
-import java.util.Collection;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
-public class Feature extends Child implements Identifiable, Visitable, Describable<FeatureDescriptor> {
-    private final Name featureType;
+public final class Feature extends Child implements Identifiable, Visitable, Describable<FeatureDescriptor> {
+    private Name featureType;
     private String objectId;
     private String identifier;
     private String identifierCodeSpace;
@@ -77,6 +58,18 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
 
     public Name getFeatureType() {
         return featureType;
+    }
+
+    public Feature setFeatureType(Name featureType) {
+        if (featureType != null) {
+            this.featureType = featureType;
+        }
+
+        return this;
+    }
+
+    public Feature setFeatureType(FeatureTypeProvider provider) {
+        return provider != null ? setFeatureType(provider.getName()) : this;
     }
 
     @Override
@@ -212,7 +205,7 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
 
     public Feature addAttribute(Attribute attribute) {
         if (attribute != null) {
-            getAttributes().put(attribute);
+            getAttributes().add(attribute);
         }
 
         return this;
@@ -237,7 +230,7 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
 
     public Feature addGeometry(GeometryProperty geometry) {
         if (geometry != null) {
-            getGeometries().put(geometry);
+            getGeometries().add(geometry);
         }
 
         return this;
@@ -262,7 +255,7 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
 
     public Feature addImplicitGeometry(ImplicitGeometryProperty implicitGeometry) {
         if (implicitGeometry != null) {
-            getImplicitGeometries().put(implicitGeometry);
+            getImplicitGeometries().add(implicitGeometry);
         }
 
         return this;
@@ -287,7 +280,7 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
 
     public Feature addFeature(FeatureProperty feature) {
         if (feature != null) {
-            getFeatures().put(feature);
+            getFeatures().add(feature);
         }
 
         return this;
@@ -312,7 +305,7 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
 
     public Feature addAppearance(AppearanceProperty appearance) {
         if (appearance != null) {
-            getAppearances().put(appearance);
+            getAppearances().add(appearance);
         }
 
         return this;
@@ -337,7 +330,7 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
 
     public Feature addAddress(AddressProperty address) {
         if (address != null) {
-            getAddresses().put(address);
+            getAddresses().add(address);
         }
 
         return this;
@@ -353,11 +346,32 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
     }
 
     public List<Property<?>> getProperties() {
-        return Stream.of(attributes, geometries, implicitGeometries, features, appearances, addresses)
-                .filter(Objects::nonNull)
-                .map(PropertyMap::getAll)
-                .flatMap(Collection::stream)
-                .collect(Collectors.toList());
+        List<Property<?>> properties = new ArrayList<>();
+        if (hasAttributes()) {
+            attributes.forEach(properties::add);
+        }
+
+        if (hasGeometries()) {
+            geometries.forEach(properties::add);
+        }
+
+        if (hasImplicitGeometries()) {
+            implicitGeometries.forEach(properties::add);
+        }
+
+        if (hasFeatures()) {
+            features.forEach(properties::add);
+        }
+
+        if (hasAppearances()) {
+            appearances.forEach(properties::add);
+        }
+
+        if (hasAddresses()) {
+            addresses.forEach(properties::add);
+        }
+
+        return properties;
     }
 
     public List<Property<?>> getPropertiesIf(Predicate<Property<?>> predicate) {
@@ -367,18 +381,15 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
     }
 
     public void addProperty(Property<?> property) {
-        if (property instanceof FeatureProperty featureProperty) {
-            addFeature(featureProperty);
-        } else if (property instanceof GeometryProperty geometryProperty) {
-            addGeometry(geometryProperty);
-        } else if (property instanceof ImplicitGeometryProperty implicitGeometryProperty) {
-            addImplicitGeometry(implicitGeometryProperty);
-        } else if (property instanceof AppearanceProperty appearanceProperty) {
-            addAppearance(appearanceProperty);
-        } else if (property instanceof AddressProperty addressProperty) {
-            addAddress(addressProperty);
-        } else if (property instanceof Attribute attribute) {
-            addAttribute(attribute);
+        switch (property) {
+            case FeatureProperty featureProperty -> addFeature(featureProperty);
+            case GeometryProperty geometryProperty -> addGeometry(geometryProperty);
+            case ImplicitGeometryProperty implicitGeometryProperty -> addImplicitGeometry(implicitGeometryProperty);
+            case AppearanceProperty appearanceProperty -> addAppearance(appearanceProperty);
+            case AddressProperty addressProperty -> addAddress(addressProperty);
+            case Attribute attribute -> addAttribute(attribute);
+            case null -> {
+            }
         }
     }
 
@@ -432,6 +443,34 @@ public class Feature extends Child implements Identifiable, Visitable, Describab
     public Feature setDescriptor(FeatureDescriptor descriptor) {
         this.descriptor = descriptor;
         return this;
+    }
+
+    @Override
+    protected Feature createClone(CopySession session) {
+        return new Feature(featureType);
+    }
+
+    @Override
+    protected void copyPropertiesTo(Child clone, CopySession session) {
+        Feature feature = (Feature) clone;
+        feature.objectId = objectId;
+        feature.identifier = identifier;
+        feature.identifierCodeSpace = identifierCodeSpace;
+        feature.creationDate = creationDate;
+        feature.terminationDate = terminationDate;
+        feature.validFrom = validFrom;
+        feature.validTo = validTo;
+        feature.envelope = feature.asChild(copy(envelope, session));
+        feature.lastModificationDate = lastModificationDate;
+        feature.updatingPerson = updatingPerson;
+        feature.reasonForUpdate = reasonForUpdate;
+        feature.lineage = lineage;
+        feature.attributes = copy(attributes, feature, session);
+        feature.geometries = copy(geometries, feature, session);
+        feature.implicitGeometries = copy(implicitGeometries, feature, session);
+        feature.appearances = copy(appearances, feature, session);
+        feature.addresses = copy(addresses, feature, session);
+        feature.descriptor = descriptor != null ? descriptor.copy() : null;
     }
 
     @Override

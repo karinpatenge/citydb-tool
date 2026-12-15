@@ -1,29 +1,15 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.geometry;
 
-import com.alibaba.fastjson2.JSONArray;
-import com.alibaba.fastjson2.JSONObject;
+import org.citydb.core.json.Json;
 import org.citydb.model.geometry.*;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.util.Collection;
 import java.util.HashMap;
@@ -33,10 +19,9 @@ import java.util.stream.Collectors;
 
 public class GeometryBuilder {
 
-    public Geometry<?> buildGeometry(Geometry<?> geometry, JSONObject properties) throws GeometryException {
+    public Geometry<?> buildGeometry(Geometry<?> geometry, ObjectNode properties) throws GeometryException {
         if (geometry != null && properties != null) {
-            JSONArray children = properties.getJSONArray(Properties.JSON_KEY_CHILDREN);
-            if (children != null && !children.isEmpty()) {
+            if (properties.get(Properties.JSON_KEY_CHILDREN) instanceof ArrayNode children && !children.isEmpty()) {
                 List<? extends Geometry<?>> primitives = getPrimitives(geometry);
                 geometry = buildGeometry(properties, null, primitives);
 
@@ -53,8 +38,8 @@ public class GeometryBuilder {
                 }
             }
 
-            geometry.setObjectId(properties.getString(Properties.JSON_KEY_OBJECT_ID));
-            if (properties.getBooleanValue(Properties.JSON_KEY_IS_2D, false)) {
+            geometry.setObjectId(Json.getString(properties, Properties.JSON_KEY_OBJECT_ID));
+            if (properties.path(Properties.JSON_KEY_IS_2D).asBoolean(false)) {
                 geometry.force2D();
             }
         }
@@ -62,15 +47,14 @@ public class GeometryBuilder {
         return geometry;
     }
 
-    private Geometry<?> buildGeometry(int childIndex, JSONArray children, Map<Integer, Geometry<?>> geometries, List<? extends Geometry<?>> primitives) throws GeometryException {
+    private Geometry<?> buildGeometry(int childIndex, ArrayNode children, Map<Integer, Geometry<?>> geometries, List<? extends Geometry<?>> primitives) throws GeometryException {
         Geometry<?> geometry = geometries.get(childIndex);
         if (geometry == null) {
-            JSONObject child = children.getJSONObject(childIndex);
-            if (child == null) {
+            if (!(children.get(childIndex) instanceof ObjectNode child)) {
                 throw new GeometryException("Invalid JSON object in children array at index " + childIndex + ".");
             }
 
-            Integer parentIndex = child.getInteger(Properties.JSON_KEY_PARENT);
+            Integer parentIndex = Json.getInteger(child, Properties.JSON_KEY_PARENT);
             if (parentIndex == null) {
                 parentIndex = -1;
             } else if (parentIndex < 0 || parentIndex >= children.size()) {
@@ -83,14 +67,14 @@ public class GeometryBuilder {
             }
 
             geometry = buildGeometry(child, parent, primitives)
-                    .setObjectId(child.getString(Properties.JSON_KEY_OBJECT_ID));
+                    .setObjectId(Json.getString(child, Properties.JSON_KEY_OBJECT_ID));
             geometries.put(childIndex, geometry);
         }
 
         return geometry;
     }
 
-    private Geometry<?> buildGeometry(JSONObject item, Geometry<?> parent, List<? extends Geometry<?>> primitives) throws GeometryException {
+    private Geometry<?> buildGeometry(JsonNode item, Geometry<?> parent, List<? extends Geometry<?>> primitives) throws GeometryException {
         return switch (getType(item)) {
             case POINT -> {
                 Point point = getPrimitive(item, primitives, Point.class);
@@ -108,15 +92,15 @@ public class GeometryBuilder {
             }
             case POLYGON -> {
                 Polygon polygon = getPrimitive(item, primitives, Polygon.class);
-                polygon.setReversed(item.getBooleanValue(Properties.JSON_KEY_IS_REVERSED, false));
+                polygon.setReversed(item.path(Properties.JSON_KEY_IS_REVERSED).asBoolean(false));
                 if (parent instanceof SurfaceCollection<?> surfaceCollection) {
                     surfaceCollection.getPolygons().add(polygon);
                 }
                 yield polygon;
             }
-            case COMPOSITE_SURFACE -> parent instanceof Solid solid ?
-                    solid.getShell() :
-                    CompositeSurface.empty();
+            case COMPOSITE_SURFACE -> parent instanceof Solid solid
+                    ? solid.getShell()
+                    : CompositeSurface.empty();
             case SOLID -> {
                 Solid solid = Solid.empty();
                 if (parent instanceof SolidCollection<?> solidCollection) {
@@ -136,21 +120,21 @@ public class GeometryBuilder {
     private Geometry<?> castGeometry(Geometry<?> geometry, GeometryType type) throws GeometryException {
         try {
             return switch (type) {
-                case POINT -> getPrimitives(geometry, Point.class).get(0);
+                case POINT -> getPrimitives(geometry, Point.class).getFirst();
                 case MULTI_POINT -> MultiPoint.of(getPrimitives(geometry, Point.class));
-                case LINE_STRING -> getPrimitives(geometry, LineString.class).get(0);
+                case LINE_STRING -> getPrimitives(geometry, LineString.class).getFirst();
                 case MULTI_LINE_STRING -> MultiLineString.of(getPrimitives(geometry, LineString.class));
-                case POLYGON -> getPrimitives(geometry, Polygon.class).get(0);
+                case POLYGON -> getPrimitives(geometry, Polygon.class).getFirst();
                 case MULTI_SURFACE -> MultiSurface.of(getPrimitives(geometry, Polygon.class));
                 case TRIANGULATED_SURFACE -> TriangulatedSurface.of(getPrimitives(geometry, Polygon.class));
                 case COMPOSITE_SURFACE -> CompositeSurface.of(getPrimitives(geometry, Polygon.class));
                 case SOLID -> Solid.of(CompositeSurface.of(getPrimitives(geometry, Polygon.class)));
-                case MULTI_SOLID -> geometry instanceof SolidCollection<?> solidCollection ?
-                        MultiSolid.of(solidCollection.getSolids()) :
-                        MultiSolid.of(Solid.of(CompositeSurface.of(getPrimitives(geometry, Polygon.class))));
-                case COMPOSITE_SOLID -> geometry instanceof SolidCollection<?> solidCollection ?
-                        CompositeSolid.of(solidCollection.getSolids()) :
-                        CompositeSolid.of(Solid.of(CompositeSurface.of(getPrimitives(geometry, Polygon.class))));
+                case MULTI_SOLID -> geometry instanceof SolidCollection<?> solidCollection
+                        ? MultiSolid.of(solidCollection.getSolids())
+                        : MultiSolid.of(Solid.of(CompositeSurface.of(getPrimitives(geometry, Polygon.class))));
+                case COMPOSITE_SOLID -> geometry instanceof SolidCollection<?> solidCollection
+                        ? CompositeSolid.of(solidCollection.getSolids())
+                        : CompositeSolid.of(Solid.of(CompositeSurface.of(getPrimitives(geometry, Polygon.class))));
             };
         } catch (Exception e) {
             throw new GeometryException("Failed to convert database geometry into a " +
@@ -178,15 +162,15 @@ public class GeometryBuilder {
     @SuppressWarnings("unchecked")
     private <T extends Geometry<?>> List<T> getPrimitives(Geometry<?> geometry, Class<T> type) {
         List<? extends Geometry<?>> primitives = getPrimitives(geometry);
-        if (!primitives.isEmpty() && type.isInstance(primitives.get(0))) {
+        if (!primitives.isEmpty() && type.isInstance(primitives.getFirst())) {
             return (List<T>) primitives;
         } else {
             throw new ClassCastException();
         }
     }
 
-    private <T extends Geometry<?>> T getPrimitive(JSONObject item, List<? extends Geometry<?>> primitives, Class<T> type) throws GeometryException {
-        Integer index = item.getInteger(Properties.JSON_KEY_GEOMETRY_INDEX);
+    private <T extends Geometry<?>> T getPrimitive(JsonNode item, List<? extends Geometry<?>> primitives, Class<T> type) throws GeometryException {
+        Integer index = Json.getInteger(item, Properties.JSON_KEY_GEOMETRY_INDEX);
         if (index == null) {
             throw new GeometryException("Missing geometry index.");
         } else if (index < 0 || index >= primitives.size()) {
@@ -201,8 +185,8 @@ public class GeometryBuilder {
         }
     }
 
-    private GeometryType getType(JSONObject item) throws GeometryException {
-        GeometryType type = GeometryType.fromDatabaseValue(item.getIntValue(Properties.JSON_KEY_TYPE, -1));
+    private GeometryType getType(JsonNode item) throws GeometryException {
+        GeometryType type = GeometryType.fromDatabaseValue(item.path(Properties.JSON_KEY_TYPE).asInt(-1));
         if (type != null) {
             return type;
         } else {

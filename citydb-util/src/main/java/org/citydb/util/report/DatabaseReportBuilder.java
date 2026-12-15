@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.util.report;
@@ -73,8 +57,9 @@ public class DatabaseReportBuilder {
         }
 
         DatabaseReport execute() throws DatabaseReportException {
-            service = Executors.newFixedThreadPool(options.getNumberOfThreads() > 0 ?
-                    options.getNumberOfThreads() : 4);
+            service = Executors.newFixedThreadPool(options.getNumberOfThreads() > 0
+                    ? options.getNumberOfThreads()
+                    : 4);
             countLatch = new CountLatch();
 
             DatabaseReport report = new DatabaseReport(options, adapter);
@@ -85,9 +70,9 @@ public class DatabaseReportBuilder {
                         connection), report::setTerminatedFeatures);
 
                 countLatch.await();
-                scope = options.getFeatureScope() == FeatureScope.ACTIVE && report.hasTerminatedFeatures() ?
-                        StatisticsHelper.FeatureScope.ACTIVE :
-                        StatisticsHelper.FeatureScope.ALL;
+                scope = options.getFeatureScope() == FeatureScope.ACTIVE && report.hasTerminatedFeatures()
+                        ? StatisticsHelper.FeatureScope.ACTIVE
+                        : StatisticsHelper.FeatureScope.ALL;
 
                 execute(connection -> helper.getFeatureCountAndExtent(StatisticsHelper.FeatureScope.ACTIVE,
                         connection), report::setActiveFeatures);

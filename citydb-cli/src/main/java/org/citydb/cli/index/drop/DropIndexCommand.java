@@ -1,34 +1,18 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.cli.index.drop;
 
-import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.Logger;
 import org.citydb.cli.ExecutionException;
 import org.citydb.cli.index.IndexController;
-import org.citydb.cli.logging.LoggerManager;
-import org.citydb.database.DatabaseManager;
+import org.citydb.database.adapter.DatabaseAdapter;
 import org.citydb.database.schema.Index;
 import org.citydb.database.util.IndexHelper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import picocli.CommandLine;
 
 import java.sql.SQLException;
@@ -37,12 +21,12 @@ import java.sql.SQLException;
         name = "drop",
         description = "Drop indexes on the database tables.")
 public class DropIndexCommand extends IndexController {
-    private final Logger logger = LoggerManager.getInstance().getLogger(DropIndexCommand.class);
+    private final Logger logger = LoggerFactory.getLogger(DropIndexCommand.class);
 
     @Override
     public Integer call() throws ExecutionException {
-        DatabaseManager databaseManager = helper.connect(connectionOptions, config);
-        IndexHelper indexHelper = databaseManager.getAdapter().getSchemaAdapter().getIndexHelper();
+        DatabaseAdapter databaseAdapter = helper.connect(connectionOptions);
+        IndexHelper indexHelper = databaseAdapter.getSchemaAdapter().getIndexHelper();
 
         logger.info("Dropping database indexes.");
 
@@ -56,7 +40,7 @@ public class DropIndexCommand extends IndexController {
             }
         }
 
-        helper.logIndexStatus(Level.INFO, databaseManager.getAdapter());
+        helper.logIndexStatus(Level.INFO, databaseAdapter);
         return CommandLine.ExitCode.OK;
     }
 }

@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.query.builder.common;
@@ -38,7 +22,7 @@ public enum TypeCast {
     IMPLICIT_GEOMETRY(List.of("implicitGeometry", "implicitGeometryProperty"), DataType.IMPLICIT_GEOMETRY_PROPERTY),
     FEATURE_PROPERTY(List.of("feature", "featureProperty"), DataType.FEATURE_PROPERTY);
 
-    private final static Map<String, TypeCast> types = new HashMap<>();
+    private static final Map<String, TypeCast> types = new HashMap<>();
     private final List<String> identifiers;
     private final DataType type;
 
@@ -57,7 +41,7 @@ public enum TypeCast {
     }
 
     public String getIdentifier() {
-        return identifiers.get(0);
+        return identifiers.getFirst();
     }
 
     public DataType getType() {
@@ -66,6 +50,6 @@ public enum TypeCast {
 
     @Override
     public String toString() {
-        return identifiers.get(0);
+        return identifiers.getFirst();
     }
 }

@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.adapter.core;
@@ -26,7 +10,11 @@ import org.citydb.io.citygml.reader.ModelBuilderHelper;
 import org.citydb.io.citygml.serializer.ModelSerializeException;
 import org.citydb.io.citygml.writer.ModelSerializerHelper;
 import org.citydb.model.feature.Feature;
+import org.citydb.model.property.FeatureProperty;
+import org.citydb.model.property.RelationType;
 import org.citygml4j.core.model.core.AbstractFeatureWithLifespan;
+
+import java.time.OffsetDateTime;
 
 public abstract class AbstractFeatureWithLifespanAdapter<T extends AbstractFeatureWithLifespan> extends AbstractFeatureAdapter<T> {
 
@@ -43,12 +31,31 @@ public abstract class AbstractFeatureWithLifespanAdapter<T extends AbstractFeatu
     public void serialize(Feature source, T target, ModelSerializerHelper helper) throws ModelSerializeException {
         super.serialize(source, target, helper);
         boolean isTopLevel = source.getParent().isEmpty();
+        Feature parent = !isTopLevel ? getContainingFeature(source) : null;
+
+        source.getCreationDate()
+                .filter(value -> parent == null || !isEqual(value, parent.getCreationDate().orElse(null)))
+                .ifPresent(target::setCreationDate);
+        source.getTerminationDate()
+                .filter(value -> parent == null || !isEqual(value, parent.getTerminationDate().orElse(null)))
+                .ifPresent(target::setTerminationDate);
 
         if (isTopLevel) {
-            source.getCreationDate().ifPresent(target::setCreationDate);
-            source.getTerminationDate().ifPresent(target::setTerminationDate);
             source.getValidFrom().ifPresent(target::setValidFrom);
             source.getValidTo().ifPresent(target::setValidTo);
         }
+    }
+
+    private Feature getContainingFeature(Feature feature) {
+        return feature.getParent()
+                .filter(FeatureProperty.class::isInstance)
+                .map(FeatureProperty.class::cast)
+                .filter(property -> property.getRelationType() == RelationType.CONTAINS)
+                .map(property -> property.getParent(Feature.class))
+                .orElse(null);
+    }
+
+    private boolean isEqual(OffsetDateTime date, OffsetDateTime parentDate) {
+        return parentDate != null && date.isEqual(parentDate);
     }
 }

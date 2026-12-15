@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.database.schema;
@@ -35,10 +19,8 @@ public class SchemaMapping {
     private final Map<String, Namespace> namespacesByAlias = new HashMap<>();
     private final Map<Integer, DataType> dataTypesById = new HashMap<>();
     private final Map<Name, DataType> dataTypesByName = new HashMap<>();
-    private final Map<String, DataType> dataTypesByIdentifier = new HashMap<>();
     private final Map<Integer, FeatureType> featureTypesById = new HashMap<>();
     private final Map<Name, FeatureType> featureTypesByName = new HashMap<>();
-    private final Map<String, FeatureType> featureTypesByIdentifier = new HashMap<>();
 
     SchemaMapping() {
     }
@@ -63,16 +45,22 @@ public class SchemaMapping {
         return namespacesByAlias.getOrDefault(alias, Namespace.UNDEFINED);
     }
 
-    public Name resolvePrefixedName(PrefixedName name) {
-        return name.getNamespace().equals(Namespaces.EMPTY_NAMESPACE) ?
-                Name.of(name.getLocalName(), getNamespaceByAlias(name.getPrefix().orElse(null)).getURI()) :
-                Name.of(name.getLocalName(), name.getNamespace());
-    }
-
     void addNamespace(Namespace namespace) {
         namespacesById.put(namespace.getId(), namespace);
         namespacesByURI.put(namespace.getURI(), namespace);
         namespace.getAlias().ifPresent(alias -> namespacesByAlias.put(alias, namespace));
+    }
+
+    public String getPrefixedName(Name name) {
+        return getNamespace(name).getAlias()
+                .map(alias -> alias + ":" + name.getLocalName())
+                .orElse(name.getLocalName());
+    }
+
+    public Name resolvePrefixedName(PrefixedName name) {
+        return name.getNamespace().equals(Namespaces.EMPTY_NAMESPACE)
+                ? Name.of(name.getLocalName(), getNamespaceByAlias(name.getPrefix().orElse(null)).getURI())
+                : Name.of(name.getLocalName(), name.getNamespace());
     }
 
     public Collection<DataType> getDataTypes() {
@@ -91,14 +79,15 @@ public class SchemaMapping {
         return getDataType(Name.of(localName, namespace));
     }
 
-    DataType getDataTypeByIdentifier(String identifier) {
-        return dataTypesByIdentifier.getOrDefault(identifier, DataType.UNDEFINED);
+    public DataType getDataType(PrefixedName name) {
+        return name != null
+                ? getDataType(resolvePrefixedName(name))
+                : DataType.UNDEFINED;
     }
 
     void addDataType(DataType dataType) {
         dataTypesById.put(dataType.getId(), dataType);
         dataTypesByName.put(dataType.getName(), dataType);
-        dataTypesByIdentifier.put(dataType.getIdentifier(), dataType);
     }
 
     public Collection<FeatureType> getFeatureTypes() {
@@ -117,14 +106,10 @@ public class SchemaMapping {
         return getFeatureType(Name.of(localName, namespace));
     }
 
-    FeatureType getFeatureTypeByIdentifier(String identifier) {
-        return featureTypesByIdentifier.getOrDefault(identifier, FeatureType.UNDEFINED);
-    }
-
     public FeatureType getFeatureType(PrefixedName name) {
-        return name != null ?
-                getFeatureType(resolvePrefixedName(name)) :
-                FeatureType.UNDEFINED;
+        return name != null
+                ? getFeatureType(resolvePrefixedName(name))
+                : FeatureType.UNDEFINED;
     }
 
     public FeatureType getFeatureType(PrefixedName name, boolean lenient) {
@@ -144,7 +129,6 @@ public class SchemaMapping {
     void addFeatureType(FeatureType featureType) {
         featureTypesById.put(featureType.getId(), featureType);
         featureTypesByName.put(featureType.getName(), featureType);
-        featureTypesByIdentifier.put(featureType.getIdentifier(), featureType);
     }
 
     public FeatureType getSuperType(Collection<FeatureType> featureTypes) {
@@ -178,19 +162,5 @@ public class SchemaMapping {
         }
 
         return ids;
-    }
-
-    SchemaMapping build() throws SchemaException {
-        for (DataType dataType : dataTypesById.values()) {
-            dataType.postprocess(this);
-        }
-
-        for (FeatureType featureType : featureTypesById.values()) {
-            featureType.postprocess(this);
-        }
-
-        dataTypesByIdentifier.clear();
-        featureTypesByIdentifier.clear();
-        return this;
     }
 }

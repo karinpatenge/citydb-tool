@@ -1,22 +1,6 @@
 /*
- * citydb-tool - Command-line tool for the 3D City Database
- * https://www.3dcitydb.org/
- *
- * Copyright 2022-2025
- * virtualcitysystems GmbH, Germany
- * https://vc.systems/
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright virtualcitysystems GmbH <https://vc.systems>
  */
 
 package org.citydb.io.citygml.reader;
@@ -35,6 +19,7 @@ import org.citydb.io.reader.ReadOptions;
 import org.citydb.io.reader.filter.Filter;
 import org.citydb.model.feature.Feature;
 import org.citygml4j.cityjson.CityJSONContext;
+import org.citygml4j.cityjson.CityJSONContextException;
 import org.citygml4j.core.model.core.AbstractFeature;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,25 +29,31 @@ import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 
-public class CityJSONReader implements FeatureReader {
+public class CityJSONReader extends FeatureReader {
     private final Logger logger = LoggerFactory.getLogger(CityJSONReader.class);
     private final InputFile file;
     private final ReadOptions options;
-    private final CityGMLAdapterContext adapterContext;
+    private final CityGMLAdapterContext context;
     private final CityJSONReaderFactory factory;
     private final CityJSONFormatOptions formatOptions;
     private final PersistentMapStore store;
     private final Filter filter;
-    private final CityJSONPreprocessor preprocessor = new CityJSONPreprocessor();
+    private final CityJSONPreprocessor preprocessor;
 
     private volatile boolean shouldRun = true;
     private Throwable exception;
 
-    public CityJSONReader(InputFile file, ReadOptions options, CityGMLAdapterContext adapterContext, CityJSONContext cityJSONContext) throws ReadException {
+    public CityJSONReader(InputFile file, ReadOptions options, CityGMLAdapterContext context) throws ReadException {
         this.file = Objects.requireNonNull(file, "The input file must not be null.");
         this.options = Objects.requireNonNull(options, "The read options must not be null.");
-        this.adapterContext = Objects.requireNonNull(adapterContext, "CityGML adapter context must not be null.");
-        Objects.requireNonNull(cityJSONContext, "CityJSON context must not be null.");
+        this.context = Objects.requireNonNull(context, "The CityGML adapter context must not be null.");
+
+        CityJSONContext cityJSONContext;
+        try {
+            cityJSONContext = CityJSONContext.newInstance(context.getClass().getClassLoader());
+        } catch (CityJSONContextException e) {
+            throw new ReadException("Failed to create CityJSON context.", e);
+        }
 
         try {
             formatOptions = options.getFormatOptions()
@@ -82,32 +73,46 @@ public class CityJSONReader implements FeatureReader {
 
         factory = CityJSONReaderFactory.newInstance(cityJSONContext, options, formatOptions);
         filter = options.getFilter().orElseGet(Filter::acceptAll);
+        preprocessor = new CityJSONPreprocessor()
+                .setImplicitGeometryScope(options.getImplicitGeometryScope())
+                .setLodOptions(formatOptions.getLodOptions().orElse(null));
     }
 
     @Override
-    public void read(Consumer<Feature> consumer) throws ReadException {
+    protected void doPrepass(Consumer<Feature> consumer) throws ReadException {
+        read(consumer, true);
+    }
+
+    @Override
+    protected void doRead(Consumer<Feature> consumer) throws ReadException {
+        read(consumer, false);
+    }
+
+    private void read(Consumer<Feature> consumer, boolean retainState) throws ReadException {
         shouldRun = true;
-        int threads = filter.needsSequentialProcessing() ? 1 :
-                options.getNumberOfThreads() > 0 ?
-                        options.getNumberOfThreads() :
-                        Math.max(2, Runtime.getRuntime().availableProcessors());
+        int threads = filter.needsSequentialProcessing() ? 1 : options.getNumberOfThreads() > 0
+                ? options.getNumberOfThreads()
+                : Math.max(2, Runtime.getRuntime().availableProcessors());
         ExecutorService service = ExecutorHelper.newFixedAndBlockingThreadPool(threads);
         CountLatch countLatch = new CountLatch();
 
         try (org.citygml4j.cityjson.reader.CityJSONReader reader = factory.createReader(file)) {
             FileMetadata metadata = FileMetadata.of(reader);
             ThreadLocal<ModelBuilderHelper> helpers = ThreadLocal.withInitial(() ->
-                    new ModelBuilderHelper(file, store, adapterContext).initialize(metadata, options, formatOptions));
+                    new ModelBuilderHelper(file, preprocessor.getImplicitGeometryResolver(), store, context)
+                            .initialize(metadata, options, formatOptions));
 
             while (shouldRun && reader.hasNext()) {
                 AbstractFeature feature = reader.next();
-                preprocessor.processGlobalObjects(feature);
+                preprocessor.retainState(retainState)
+                        .processGlobalObjects(feature);
 
                 countLatch.increment();
                 service.execute(() -> {
                     try {
-                        preprocessor.process(feature);
-                        Feature object = helpers.get().getTopLevelFeature(feature);
+                        Feature object = preprocessor.process(feature)
+                                ? helpers.get().getTopLevelFeature(feature)
+                                : null;
                         if (object != null) {
                             Filter.Result result = filter.test(object);
                             if (result == Filter.Result.ACCEPT) {
@@ -133,16 +138,18 @@ public class CityJSONReader implements FeatureReader {
             throw new ReadException("Failed to read input file.", e);
         } finally {
             service.shutdown();
+            store.clear();
+            exception = null;
         }
     }
 
     @Override
-    public void cancel() {
+    protected void doCancel() {
         shouldRun = false;
     }
 
     @Override
-    public void close() {
+    protected void doClose() {
         store.close();
         exception = null;
     }
